@@ -81,3 +81,13 @@ html[lang=en] .feature h2 {font-size:clamp(27px,3vw,46px);letter-spacing:-.055em
   .batch-total {flex-wrap:wrap}
   .seg {flex-wrap:wrap}
 }
+
+/* Fit full HKD prices for high-value first-edition cards. */
+.eink {container-type:inline-size}
+.eink .num {font-size:clamp(18px,12cqi,40px)}
+.queuebox .comparison,.review .prices {flex-wrap:wrap}
+.modal .details {grid-template-columns:repeat(auto-fit,minmax(min(100%,8.3rem),1fr))}
+@media (max-width:600px) {
+  .metric:first-child .metric-icon {display:none}
+  .metric:first-child .num {font-size:clamp(16px,4.5vw,21px)}
+}

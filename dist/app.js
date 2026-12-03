@@ -41,27 +41,37 @@ const names={home:"门店总览",intake:"店家收卡",review:"滑动审价",tag
 const vanGoghReference = 18000;
 const vanGoghShopPrice = round(vanGoghReference * 1.1);
 const catalog=[
- ["pikachu","梵高皮卡丘","085","B-03",17600,vanGoghReference,vanGoghShopPrice],["charizard","喷火龙","004","A-01",800,840,924],
- ["blastoise","水箭龟","002","A-02",500,400,550],["mewtwo","超梦","010","A-04",300,309,340],
+ ["pikachu","梵高皮卡丘","085","B-03",17600,vanGoghReference,vanGoghShopPrice],
+ ["charizard","喷火龙","004","A-01",10200000,10700000,11770000],
+ ["blastoise","水箭龟","002","A-02",1100000,1050000,1210000],
+ ["mewtwo","超梦","010","A-04",680000,700000,770000],
  ["venus","独角虫","069","B-06",60,60,66]
 ];
 catalog[4][1]="铁壳蛹";catalog[4][2]="045";
 function item(i){const [id,name,no,loc,before,latest,price]=catalog[i];const now=Date.now();return {id,name,no,loc,cert:"DEMO-"+String(10001+i),grade:"PSA 10",price,shown:price,markup:10,mode:"电子",status:"已同步",pending:i===2,history:[{amount:before,t:now-86400000},{amount:latest,t:now-3600000}],next:0}}
+const previousDemoPrices = {
+  pikachu:[100,100,110], charizard:[800,840,924],
+  blastoise:[500,400,550], mewtwo:[300,309,340]
+};
+function upgradeDemoPrices(card){
+  const old=previousDemoPrices[card.id];
+  if(!old || card.grade!=="PSA 10" || card.history.length!==2) return;
+  if(!card.history.every((sale,i)=>sale.amount===old[i])) return;
+  const fixture=catalog.find(row=>row[0]===card.id);
+  card.history[0].amount=fixture[4];
+  card.history[1].amount=fixture[5];
+  if(card.price===old[2]){
+    card.price=fixture[6];
+    if(card.shown===old[2])card.shown=card.price;
+  }
+}
 function fresh(){return {v:1,items:[0,1,2,3].map(item),events:[{t:Date.now(),msg:"演示库存已载入，水箭龟有一条跌价提醒。"}]}}
 function read(){try{const x=JSON.parse(localStorage.getItem(key));if(x?.v===1&&Array.isArray(x.items)){
     for(const card of x.items){
       if(card.id==="pikachu"){
         card.name=catalog[0][1];card.no=catalog[0][2];
-        // Update an old demo baseline while preserving sales entered in the shop.
-        if(card.history.length===2 && card.history.every(sale=>sale.amount===100)){
-          card.history[0].amount=catalog[0][4];
-          card.history[1].amount=vanGoghReference;
-          if(card.price===110){
-            card.price=vanGoghShopPrice;
-            if(card.shown===110)card.shown=card.price;
-          }
-        }
       }
+      upgradeDemoPrices(card);
       if(card.mode==="电子"){card.shown=card.price;card.status="已同步"}
       delete card.due;delete card.fail;
     }
@@ -82,7 +92,11 @@ function badge(c){return '<span class="taggrade">'+esc(c.grade)+'</span>'}
 function stat(c){const x=delta(c);return '<span class="'+(x<0?"neg":x>0?"pos":"sub")+'">'+pct(x)+'</span>'}
 function status(c){return '<span class="pill '+(c.status==="待换签"?"warn":"")+'">'+esc(c.status)+'</span>'}
 function button(s,act,cl="",icon=""){return '<button class="btn '+cl+'" data-act="'+act+'">'+(icon?ico(icon):"")+s+'</button>'}
-function series(c){return c.id==="pikachu"?"SV Black Star Promos":"Base Set"}
+function series(c){
+  if(c.id==="pikachu")return "SV Black Star Promos";
+  if(["charizard","blastoise","mewtwo"].includes(c.id))return language==="zh-HK"?"Base Set · 初版閃卡":"Base Set · 1st Edition Holo";
+  return "Base Set";
+}
 function cardNumber(c){return c.id==="pikachu"?"SVP "+c.no:"#"+c.no+" / 102"}
 function slab(c){return '<div class="slab"><div class="slablabel"><span>'+(c.id==="pikachu"?"SVP":"BASE SET")+' #'+c.no+'</span><span>'+esc(c.grade)+'</span></div><img src="'+c.id+'.png" alt="'+c.name+'演示卡图"></div>'}
 const species={
@@ -121,9 +135,9 @@ function devices(){return heading("柜台价签","COUNTER DISPLAY",button("独�
 // Simulation fixtures for cards brought into the shop. Certificates identify slabs.
 const intakeCatalog = [
   {cert:"DEMO-101", id:"pikachu", name:"梵高皮卡丘", grade:"PSA 10", reference:vanGoghReference},
-  {cert:"DEMO-102", id:"blastoise", name:"水箭龟", grade:"PSA 9", reference:200},
+  {cert:"DEMO-102", id:"blastoise", name:"水箭龟", no:"002", grade:"PSA 9", reference:82000},
   {cert:"DEMO-103", id:"pikachu", name:"梵高皮卡丘", grade:"PSA 10", reference:vanGoghReference},
-  {cert:"DEMO-104", id:"mewtwo", name:"超梦", grade:"PSA 9", reference:null}
+  {cert:"DEMO-104", id:"mewtwo", name:"超梦", no:"010", grade:"PSA 9", reference:54000}
 ];
 const intakeStorage = "slabdesk-intake-cny-v1";
 let intakeFallback = [];
@@ -135,7 +149,10 @@ function intakeCards(){
     if(Array.isArray(stored)) codes=stored;
   } catch {}
   return codes.map(row=>{
-    if(typeof row==="string")return intakeCatalog.find(card=>card.cert===row);
+    if(typeof row==="string"){
+      const card=intakeCatalog.find(entry=>entry.cert===row);
+      return card?.no?{...card,edition:series(card)+" · "+cardNumber(card)}:card;
+    }
     if(row?.source==="psa" && /^\d{1,15}$/.test(row.cert) && typeof row.name==="string" && typeof row.grade==="string")
       return {cert:row.cert,name:row.name,grade:row.grade,edition:String(row.edition||""),reference:null,source:"psa"};
   }).filter(Boolean);
