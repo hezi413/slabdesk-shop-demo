@@ -39,7 +39,7 @@ const round=n=>Math.round((n+Number.EPSILON)*100)/100;
 const clock=t=>new Date(t).toLocaleTimeString(language,{hour:"2-digit",minute:"2-digit",hour12:false});
 const names={home:"门店总览",intake:"店家收卡",review:"滑动审价",tag:"柜台价签",log:"操作记录"};
 const catalog=[
- ["pikachu","灰毡帽皮卡丘","085","B-03",100,100,110],["charizard","喷火龙","004","A-01",800,840,924],
+ ["pikachu","梵高皮卡丘","085","B-03",100,100,110],["charizard","喷火龙","004","A-01",800,840,924],
  ["blastoise","水箭龟","002","A-02",500,400,550],["mewtwo","超梦","010","A-04",300,309,340],
  ["venus","独角虫","069","B-06",60,60,66]
 ];
@@ -48,7 +48,7 @@ function item(i){const [id,name,no,loc,before,latest,price]=catalog[i];const now
 function fresh(){return {v:1,items:[0,1,2,3].map(item),events:[{t:Date.now(),msg:"演示库存已载入，水箭龟有一条跌价提醒。"}]}}
 function read(){try{const x=JSON.parse(localStorage.getItem(key));if(x?.v===1&&Array.isArray(x.items)){
     for(const card of x.items){
-      if(card.id==="pikachu" && card.no==="058"){card.name=catalog[0][1];card.no=catalog[0][2]}
+      if(card.id==="pikachu"){card.name=catalog[0][1];card.no=catalog[0][2]}
       if(card.mode==="电子"){card.shown=card.price;card.status="已同步"}
       delete card.due;delete card.fail;
     }
@@ -73,7 +73,7 @@ function series(c){return c.id==="pikachu"?"SV Black Star Promos":"Base Set"}
 function cardNumber(c){return c.id==="pikachu"?"SVP "+c.no:"#"+c.no+" / 102"}
 function slab(c){return '<div class="slab"><div class="slablabel"><span>'+(c.id==="pikachu"?"SVP":"BASE SET")+' #'+c.no+'</span><span>'+esc(c.grade)+'</span></div><img src="'+c.id+'.png" alt="'+c.name+'演示卡图"></div>'}
 const species={
- pikachu:{en:"Pikachu",dex:"025",type:"电",color:"#f4cd45",light:"#fff4b9"},
+ pikachu:{en:"Van Gogh Pikachu",dex:"025",type:"电",color:"#f4cd45",light:"#fff4b9"},
  charizard:{en:"Charizard",dex:"006",type:"火",color:"#ffae79",light:"#ffe4c9"},
  blastoise:{en:"Blastoise",dex:"009",type:"水",color:"#92c8e7",light:"#deeff9"},
  mewtwo:{en:"Mewtwo",dex:"150",type:"超能力",color:"#bdb2de",light:"#eee7fa"},
@@ -83,9 +83,9 @@ let featured="pikachu";
 function palette(c){const s=species[c.id];return 'style="--tint:'+s.color+';--wash:'+s.light+';"'}
 function focus(){
  const c=byId(featured)||state.items[0],s=species[c.id],next=queue()[0];
- const options=state.items.map(x=>'<button type="button" data-feature="'+x.id+'" class="specimen '+(x.id===c.id?'selected':'')+'" aria-label="'+x.name+'" aria-pressed="'+(x.id===c.id)+'">'+thumbnail(x)+'<span>'+(x.id==='pikachu'?'皮卡丘':x.name)+'</span></button>').join("");
+ const options=state.items.map(x=>'<button type="button" data-feature="'+x.id+'" class="specimen '+(x.id===c.id?'selected':'')+'" aria-label="'+x.name+'" aria-pressed="'+(x.id===c.id)+'">'+thumbnail(x)+'<span>'+x.name+'</span></button>').join("");
  const action=role==="老板"?"打开审价卡片":"查看审价队列";
- const hero='<article class="exhibit feature" '+palette(c)+'><div class="watermark" aria-hidden="true">'+c.no+'</div><div class="illustration"><i class="ringball" aria-hidden="true"></i>'+slab(c)+'</div><div class="hero-copy"><div class="type-label"><span class="ball"></span>'+series(c)+'</div><h2>'+(c.id==="pikachu"?"皮卡丘":c.name)+'</h2><div class="species-en">'+(c.id==="pikachu"?(language==="en"?"with Grey Felt Hat":"灰氈帽 · 梵高博物館"):(language==="zh-HK"?s.en:""))+'</div><div class="hero-id">'+badge(c)+'<span>'+cardNumber(c)+'</span></div><div class="hero-prices"><div><small>最近成交</small><strong>'+money(latest(c))+'</strong></div><div><small>门店售价</small><strong>'+money(c.price)+'</strong></div></div>'+button("模拟成交","simulate:"+c.id,"primary","pulse")+'</div><div class="roster">'+options+'</div></article>';
+ const hero='<article class="exhibit feature" '+palette(c)+'><div class="watermark" aria-hidden="true">'+c.no+'</div><div class="illustration"><i class="ringball" aria-hidden="true"></i>'+slab(c)+'</div><div class="hero-copy"><div class="type-label"><span class="ball"></span>'+series(c)+'</div><h2>'+c.name+'</h2><div class="species-en">'+(language==="zh-HK"?s.en:"")+'</div><div class="hero-id">'+badge(c)+'<span>'+cardNumber(c)+'</span></div><div class="hero-prices"><div><small>最近成交</small><strong>'+money(latest(c))+'</strong></div><div><small>门店售价</small><strong>'+money(c.price)+'</strong></div></div>'+button("模拟成交","simulate:"+c.id,"primary","pulse")+'</div><div class="roster">'+options+'</div></article>';
  const preview=next?'<div class="pending-identity"><div class="pending-thumb">'+thumbnail(next)+'</div><div><div class="pending-name">'+next.name+' '+badge(next)+'</div><span class="sub">英版 · '+series(next)+' · '+cardNumber(next)+'</span><div class="drop">'+pct(delta(next))+' <span>成交跌幅</span></div></div></div><div class="comparison"><div><small>当前售价</small><strong>'+money(next.price)+'</strong></div><span class="compare-rule"></span><div><small>建议售价</small><strong>'+money(suggested(next))+'</strong></div></div>':'<div class="cleared">'+ico("check")+'<b>待审卡片已处理完</b></div>';
  return '<div class="focus">'+hero+'<section class="queuebox"><div class="cardtitle"><h2>待审跌价</h2><span class="queue-count">'+queue().length+' 张</span></div>'+preview+button(next?action:"查看审价队列","reviews","review-open","cards")+'</section></div>'
 }
@@ -107,9 +107,9 @@ function reviews(){const c=queue()[0];return heading("滑动审价","PRICE REVIE
 function devices(){return heading("柜台价签","COUNTER DISPLAY",button("独立显示窗口","window","","monitor"))+'<p class="smallnote">本页模拟柜面显示。改价后电子价签立即同步，纸签由店员确认。</p><div class="grid">'+state.items.map(c=>'<section class="device"><div class="cardtitle"><b>'+esc(c.loc)+'</b>'+status(c)+'</div><div class="eink"><div class="meta">SLABDESK　|　'+esc(c.grade)+'</div><b>'+c.name+' · '+cardNumber(c)+'</b><div class="num">'+money(c.shown)+'</div><div class="meta">英版 · '+series(c)+' · '+c.cert+'</div></div><div class="sub">系统售价 '+money(c.price)+' · '+c.mode+'价签</div><div class="actions safebtn">'+(c.status==="待换签"?button("确认已换签","ack:"+c.id,"primary"):"")+button("切换为"+(c.mode==="纸"?"电子":"纸")+"签","mode:"+c.id)+'</div></section>').join("")+'</div>'}
 // Simulation fixtures for cards brought into the shop. Certificates identify slabs.
 const intakeCatalog = [
-  {cert:"DEMO-101", id:"pikachu", name:"灰毡帽皮卡丘", grade:"PSA 10", reference:100},
+  {cert:"DEMO-101", id:"pikachu", name:"梵高皮卡丘", grade:"PSA 10", reference:100},
   {cert:"DEMO-102", id:"blastoise", name:"水箭龟", grade:"PSA 9", reference:200},
-  {cert:"DEMO-103", id:"pikachu", name:"灰毡帽皮卡丘", grade:"PSA 10", reference:100},
+  {cert:"DEMO-103", id:"pikachu", name:"梵高皮卡丘", grade:"PSA 10", reference:100},
   {cert:"DEMO-104", id:"mewtwo", name:"超梦", grade:"PSA 9", reference:null}
 ];
 const intakeStorage = "slabdesk-intake-cny-v1";

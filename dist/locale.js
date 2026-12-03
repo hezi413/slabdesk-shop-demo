@@ -14,7 +14,8 @@ globalThis.SlabLocale = (() => {
 切换门店身份|Switch staff role|切換店舖身份
 老板|Owner|店主
 店员|Staff|店員
-灰毡帽皮卡丘|Pikachu with Grey Felt Hat|戴灰氈帽的皮卡丘
+梵高皮卡丘|Van Gogh Pikachu|梵高皮卡丘
+灰毡帽皮卡丘|Van Gogh Pikachu|梵高皮卡丘
 皮卡丘|Pikachu|皮卡丘
 喷火龙|Charizard|噴火龍
 水箭龟|Blastoise|水箭龜
