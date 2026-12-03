@@ -38,8 +38,10 @@ function languageControl() {
 const round=n=>Math.round((n+Number.EPSILON)*100)/100;
 const clock=t=>new Date(t).toLocaleTimeString(language,{hour:"2-digit",minute:"2-digit",hour12:false});
 const names={home:"门店总览",intake:"店家收卡",review:"滑动审价",tag:"柜台价签",log:"操作记录"};
+const vanGoghReference = 18000;
+const vanGoghShopPrice = round(vanGoghReference * 1.1);
 const catalog=[
- ["pikachu","梵高皮卡丘","085","B-03",100,100,110],["charizard","喷火龙","004","A-01",800,840,924],
+ ["pikachu","梵高皮卡丘","085","B-03",17600,vanGoghReference,vanGoghShopPrice],["charizard","喷火龙","004","A-01",800,840,924],
  ["blastoise","水箭龟","002","A-02",500,400,550],["mewtwo","超梦","010","A-04",300,309,340],
  ["venus","独角虫","069","B-06",60,60,66]
 ];
@@ -48,7 +50,18 @@ function item(i){const [id,name,no,loc,before,latest,price]=catalog[i];const now
 function fresh(){return {v:1,items:[0,1,2,3].map(item),events:[{t:Date.now(),msg:"演示库存已载入，水箭龟有一条跌价提醒。"}]}}
 function read(){try{const x=JSON.parse(localStorage.getItem(key));if(x?.v===1&&Array.isArray(x.items)){
     for(const card of x.items){
-      if(card.id==="pikachu"){card.name=catalog[0][1];card.no=catalog[0][2]}
+      if(card.id==="pikachu"){
+        card.name=catalog[0][1];card.no=catalog[0][2];
+        // Update an old demo baseline while preserving sales entered in the shop.
+        if(card.history.length===2 && card.history.every(sale=>sale.amount===100)){
+          card.history[0].amount=catalog[0][4];
+          card.history[1].amount=vanGoghReference;
+          if(card.price===110){
+            card.price=vanGoghShopPrice;
+            if(card.shown===110)card.shown=card.price;
+          }
+        }
+      }
       if(card.mode==="电子"){card.shown=card.price;card.status="已同步"}
       delete card.due;delete card.fail;
     }
@@ -107,9 +120,9 @@ function reviews(){const c=queue()[0];return heading("滑动审价","PRICE REVIE
 function devices(){return heading("柜台价签","COUNTER DISPLAY",button("独立显示窗口","window","","monitor"))+'<p class="smallnote">本页模拟柜面显示。改价后电子价签立即同步，纸签由店员确认。</p><div class="grid">'+state.items.map(c=>'<section class="device"><div class="cardtitle"><b>'+esc(c.loc)+'</b>'+status(c)+'</div><div class="eink"><div class="meta">SLABDESK　|　'+esc(c.grade)+'</div><b>'+c.name+' · '+cardNumber(c)+'</b><div class="num">'+money(c.shown)+'</div><div class="meta">英版 · '+series(c)+' · '+c.cert+'</div></div><div class="sub">系统售价 '+money(c.price)+' · '+c.mode+'价签</div><div class="actions safebtn">'+(c.status==="待换签"?button("确认已换签","ack:"+c.id,"primary"):"")+button("切换为"+(c.mode==="纸"?"电子":"纸")+"签","mode:"+c.id)+'</div></section>').join("")+'</div>'}
 // Simulation fixtures for cards brought into the shop. Certificates identify slabs.
 const intakeCatalog = [
-  {cert:"DEMO-101", id:"pikachu", name:"梵高皮卡丘", grade:"PSA 10", reference:100},
+  {cert:"DEMO-101", id:"pikachu", name:"梵高皮卡丘", grade:"PSA 10", reference:vanGoghReference},
   {cert:"DEMO-102", id:"blastoise", name:"水箭龟", grade:"PSA 9", reference:200},
-  {cert:"DEMO-103", id:"pikachu", name:"梵高皮卡丘", grade:"PSA 10", reference:100},
+  {cert:"DEMO-103", id:"pikachu", name:"梵高皮卡丘", grade:"PSA 10", reference:vanGoghReference},
   {cert:"DEMO-104", id:"mewtwo", name:"超梦", grade:"PSA 9", reference:null}
 ];
 const intakeStorage = "slabdesk-intake-cny-v1";
