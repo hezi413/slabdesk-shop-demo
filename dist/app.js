@@ -65,16 +65,28 @@ function upgradeDemoPrices(card){
     if(card.shown===old[2])card.shown=card.price;
   }
 }
-function fresh(){return {v:1,items:[0,1,2,3].map(item),events:[{t:Date.now(),msg:"演示库存已载入，水箭龟有一条跌价提醒。"}]}}
+function repairAcceptedBlastoisePrice(card,events){
+  // The old review suggested 400 + 10%. Its sale history may already be upgraded.
+  if(card.id!=="blastoise" || card.grade!=="PSA 10" || card.pending || card.price!==440)return;
+  const baseline=catalog.find(row=>row[0]===card.id);
+  if(card.history.length<2 || card.history[0].amount!==baseline[4] || card.history[1].amount!==baseline[5])return;
+  const lastEdit=events?.find(e=>e.msg?.startsWith(card.name+" · ") && /老板手动改价|老板同意建议价|自动调价/.test(e.msg));
+  if(lastEdit && !lastEdit.msg.includes("老板同意建议价"))return;
+  card.price=round(baseline[5]*1.1);
+  if(card.mode==="纸" && card.shown!==card.price)card.status="待换签";
+}
+function fresh(){return {v:1,priceRevision:2,items:[0,1,2,3].map(item),events:[{t:Date.now(),msg:"演示库存已载入，水箭龟有一条跌价提醒。"}]}}
 function read(){try{const x=JSON.parse(localStorage.getItem(key));if(x?.v===1&&Array.isArray(x.items)){
     for(const card of x.items){
       if(card.id==="pikachu"){
         card.name=catalog[0][1];card.no=catalog[0][2];
       }
       upgradeDemoPrices(card);
+      if((x.priceRevision||0)<2)repairAcceptedBlastoisePrice(card,x.events);
       if(card.mode==="电子"){card.shown=card.price;card.status="已同步"}
       delete card.due;delete card.fail;
     }
+    x.priceRevision=Math.max(2,x.priceRevision||0);
     return x
   }}catch{}return fresh()}
 let state=read(),role="老板",page=location.hash==="#labels"?"tag":location.hash==="#intake"?"intake":"home",sort="all",query="",dialog=null,detailId=null,toastTimer;

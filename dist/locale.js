@@ -30,7 +30,7 @@ globalThis.SlabLocale = (() => {
 演示卡图| demo card|示範卡圖
 英版|English|英文版
 演示库存已载入，水箭龟有一条跌价提醒。|Demo inventory loaded. Blastoise has a price drop to review.|已載入示範庫存，水箭龜有一項跌價提示待處理。
-已同步|Synced|已同步
+已同步|Label synced|價錢牌已同步
 待换签|Replace label|待更換價錢牌
 已换签|Label replaced|已換價錢牌
 模拟成交|Simulate sale|模擬成交
