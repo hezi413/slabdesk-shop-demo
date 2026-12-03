@@ -3,7 +3,7 @@ globalThis.SlabLocale = (() => {
   // The first column is the original store message or phrase. Legacy local
   // activity records use the same vocabulary as the current demo.
   const messages = `
-柜台 SlabDesk · 评级卡工作台|SlabDesk · Graded Card Counter|SlabDesk · 鑑定卡管理
+柜台 SlabPilot · 评级卡工作台|SlabPilot · Graded Card Counter|SlabPilot · 鑑定卡管理
 门店总览|Overview|店舖總覽
 店家收卡|Card intake|店舖收卡
 滑动审价|Price review|滑動審價
