@@ -1,0 +1,42 @@
+// Fixed HKD demo sales for the exact edition and grade in intakeCatalog.
+const comparableSales={
+  pikachu:[["eBay","2026-12-03",18000],["SNKRDUNK","2026-12-02",17450],["Heritage Auctions","2026-11-30",18600]],
+  blastoise:[["Heritage Auctions","2026-12-03",82000],["eBay","2026-12-01",79500],["SNKRDUNK","2026-11-29",83800]],
+  mewtwo:[["SNKRDUNK","2026-12-03",54000],["Heritage Auctions","2026-12-01",55200],["eBay","2026-11-28",52200]]
+};
+function readIntakeEntry(row){
+  const cert=typeof row==="string"?row:row?.cert;
+  const card=intakeCatalog.find(c=>c.cert===cert);
+  if(card){
+    const chosen=comparableSales[card.id]?.find(([p,d])=>p+"@"+d===row?.sale);
+    return {...card,sale:chosen?row.sale:null,reference:chosen?chosen[2]:card.reference};
+  }
+  if(row?.source==="psa" && /^\d{1,15}$/.test(cert) && typeof row.name==="string" && typeof row.grade==="string"){
+    return {cert,name:row.name,grade:row.grade,edition:String(row.edition||""),reference:null,source:"psa"};
+  }
+}
+function intakeDetails(cert){
+  const card=intakeCards().find(c=>c.cert===cert);if(!card)return;
+  const sales=card.source==="psa"?[]:comparableSales[card.id]||[];
+  const lowest=Math.min(...sales.map(entry=>entry[2]));
+  const rows=sales.map(([platform,date,price])=>{
+    const id=platform+"@"+date;
+    return `<button class="sale-option" data-sale="${id}" aria-pressed="${card.sale===id}"><span><b>${platform}</b><small>${date}</small></span><span><strong>${money(price)}</strong><small>${[price===lowest?dual("Lowest","最低價"):"",card.sale===id?dual("Selected","已選"):""].filter(Boolean).join(" · ")}</small></span></button>`;
+  });
+  modal(dual("Select reference price","選擇參考價"),`<h3>${esc(translate(card.name))} · ${esc(card.grade)}</h3><p class="sub">${esc(card.edition||series(card)+" · "+cardNumber({...card,no:card.no||"085"}))} · ${esc(cert)}</p><p>${dual("Current reference","目前參考價")} <b>${card.reference===null?translate("暂无参考价"):money(card.reference)}</b></p>`+
+    (sales.length?'<p class="smallnote">'+dual("Recent simulated sales for this edition and grade. Tap a sale to use its price.","以下為同版本、同評級的近期模擬成交。點選一筆即可採用該價格。")+'</p>'+rows.join(""):'<p>暂无参考价</p>'),"intakeDetails",cert);
+}
+function chooseSale(id){
+  if(dialog!=="intakeDetails")return;
+  const cards=intakeCards(),card=cards.find(c=>c.cert===detailId);
+  if(!card||!comparableSales[card.id]?.some(([p,d])=>p+"@"+d===id))return;
+  card.sale=id;saveIntake(cards);closeModal();render();
+}
+function intakeRow(c){
+  const price=c.reference===null?translate("暂无参考价"):money(c.reference);
+  return `<div class="stock intake-row"><button class="intake-open" data-intake="${esc(c.cert)}">${c.source==="psa"?"":thumbnail(c)}<span><b>${esc(translate(c.name))}</b><small>${esc(c.grade)} · ${esc(c.cert)}</small></span><strong>${price}</strong> ›</button><button class="remove" aria-label="${dual("Remove","移除")} ${esc(c.cert)}" data-act="batchRemove:${esc(c.cert)}">×</button></div>`;
+}
+document.addEventListener("click",e=>{
+  const el=e.target.closest("[data-intake],[data-sale]");if(!el)return;
+  if(el.dataset.intake)intakeDetails(el.dataset.intake);else chooseSale(el.dataset.sale);
+});

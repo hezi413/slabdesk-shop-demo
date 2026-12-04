@@ -1,0 +1,80 @@
+function stockRows(){
+  const items=state.items.filter(c=>[c.name,SlabLocale.translate(c.name,"en"),SlabLocale.translate(c.name,"zh-HK"),series(c),c.cert,c.loc,c.grade,cardNumber(c)].some(v=>v.toLowerCase().includes(query.trim().toLowerCase())));
+  if(sort!=="all")items.sort((a,b)=>sort==="up"?delta(b)-delta(a):delta(a)-delta(b));
+  return items.map(c=>{
+    const change=delta(c);
+    const move=change>0?"▲":change<0?"▼":"—";
+    const actionTitle=dual("Card actions","卡牌操作");
+    return `<article class="stock-wrap" data-stock="${c.id}">
+      <div class="stock-tools" inert><button class="stock-edit" data-act="detail:${c.id}" aria-label="${dual("Edit card details","編輯卡牌詳情")}"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l4-1 12-12-3-3L5 16zM14 7l3 3"/></svg></button>${button(dual("Sold","成交"),"sold:"+c.id)}</div>
+      <div class="stock-face"><button class="stock-details" data-act="detail:${c.id}">
+        <span class="stock-id">${thumbnail(c)}<span><b>${translate(c.name)}</b><small>${series(c)} · ${cardNumber(c)}</small><small>${c.grade} · ${esc(c.loc)}</small></span></span>
+        <span class="stock-prices"><span><small>最近成交</small><strong>${money(latest(c))}</strong></span><span><small>${dual("Change","升跌幅")}</small><strong class="${change<0?'stock-loss':change>0?'stock-gain':''}">${move} ${pct(change)}</strong></span><span><small>门店售价</small><strong>${money(c.price)}</strong></span></span>
+      </button><button class="stock-more" data-reveal="${c.id}" aria-expanded="false" aria-label="${actionTitle}">⋯</button><span class="stock-status">${c.pending?'<span class="pill warn">待审价</span>':status(c)}</span></div>
+    </article>`;
+  }).join("")||'<p class="empty">暂无匹配的评级卡</p>';
+}
+function setRevealed(row){
+  for(const el of document.querySelectorAll(".stock-wrap")){
+    const open=el===row;
+    el.classList.toggle("revealed",open);
+    el.querySelector(".stock-tools").inert=!open;
+    el.querySelector(".stock-more").setAttribute("aria-expanded",String(open));
+  }
+}
+function bindStock(){
+  const list=$("#stock-list");
+  let start=null,skipClick=false;
+  list.addEventListener("pointerdown",e=>{
+    skipClick=false;
+    const row=e.target.closest(".stock-wrap");
+    if(row && e.isPrimary && e.button===0)start={row,x:e.clientX,y:e.clientY,id:e.pointerId};
+  });
+  list.addEventListener("pointercancel",()=>{start=null});
+  list.addEventListener("pointerup",e=>{
+    if(!start||e.pointerId!==start.id)return;
+    const {row,x,y}=start;start=null;
+    const dx=e.clientX-x,dy=e.clientY-y;
+    if(Math.abs(dx)>40 && Math.abs(dx)>1.3*Math.abs(dy)){
+      setRevealed(dx<0?row:null);skipClick=true;
+    }
+  });
+  list.addEventListener("click",e=>{
+    if(skipClick){skipClick=false;e.preventDefault();e.stopPropagation();return}
+    const row=e.target.closest(".stock-wrap");
+    if(e.target.closest("[data-reveal]")||e.target.closest(".revealed .stock-details")){
+      e.stopPropagation();setRevealed(row.classList.contains("revealed")?null:row);
+    }
+  },true);
+}
+function finishSale(c){
+  if(!c)return;
+  const amount=c.price;
+  state.items=state.items.filter(x=>x.id!==c.id);
+  state.events.unshift({t:Date.now(),type:"sold",name:c.name,cert:c.cert,amount});
+  state.events.length=Math.min(100,state.events.length);
+  save();closeModal();render();toast(dual("Sale recorded","已記錄售出"));
+}
+function homeScreen(){
+  const c=byId(featured)||state.items[0];
+  const total=state.items.reduce((n,c)=>n+c.price,0);
+  const next=queue()[0];
+  const featuredPanel=c?`<article class="spot"><div><button class="cardname" data-act="detail:${c.id}">${translate(c.name)}</button><small>${cardNumber(c)} · ${c.grade}</small><label>最近成交</label><b>${money(latest(c))}</b><label>门店售价</label><b>${money(c.price)}</b>${button("模拟成交","simulate:"+c.id,"primary")}</div>${slab(c)}</article>
+  <div class="stock-picker">${state.items.map(x=>`<button data-feature="${x.id}" aria-pressed="${x.id===c.id}">${translate(x.name)}</button>`).join("")}</div>`:"";
+  return `<div class="sectiontitle"><h1>${dual("Shop overview","店舖總覽")}</h1>${button("扫码入库","scan")}</div>
+  <section class="summary"><small>${dual("Inventory value","庫存總值")}</small><strong>${money(total)}</strong><div>${state.items.length}${dual(" graded cards"," 張鑑定卡")}<button data-nav="review">${queue().length}${dual(" to review"," 張待審價")}</button><button data-nav="tag">${state.items.filter(x=>x.status==="待换签").length}${dual(" labels due"," 張待換簽")}</button></div></section>
+  ${featuredPanel}${next?`<button class="queue-preview" data-nav="review"><span>待审跌价 · ${translate(next.name)} · ${pct(delta(next))}</span><small>当前售价 ${money(next.price)} → 建议售价 ${money(suggested(next))}</small></button>`:""}
+  <div class="sectiontitle"><h2>${dual("On display","在櫃卡牌")}</h2><select id="stocksort" aria-label="${dual("Sort","排序")}">${[["all","Inventory","庫存"],["up","Top gainers","升幅優先"],["down","Top declines","跌幅優先"]].map(([id,en,hk])=>`<option value="${id}" ${sort===id?'selected':''}>${dual(en,hk)}</option>`).join("")}</select></div>
+  <input type="search" class="field" id="stock-search" value="${esc(query)}" placeholder="搜索卡名或证书号" aria-label="搜索库存"><div id="stock-list">${stockRows()}</div>`;
+}
+function activityScreen(){
+  return heading("操作记录","",button("重置演示","reset"))+state.events.map(e=>{
+    const message=e.type==="sold"?translate(e.name)+" · "+esc(e.cert)+" · "+dual("Sold for ","售出 ")+money(e.amount):esc(e.msg);
+    return '<div class="event"><time>'+clock(e.t)+'</time><p>'+message+'</p></div>';
+  }).join("");
+}
+document.addEventListener("input",e=>{
+  if(e.target.id==="stock-search"){
+    query=e.target.value;$("#stock-list").innerHTML=stockRows();localize($("#stock-list"));
+  }
+});

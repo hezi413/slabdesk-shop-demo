@@ -1,0 +1,89 @@
+const dual=(en,hk)=>language==="en"?en:hk;
+function reviewPriceModal(c){
+  const methods=[["fixed","Enter price","直接改價"],["premium","Premium","溢價"],["discount","Discount","折扣"]];
+  const options=methods.map(([v,en,hk])=>'<option value="'+v+'">'+dual(en,hk)+'</option>').join("");
+  modal(dual("Edit review price","修改審價"),`
+    <b>${esc(translate(c.name))} · ${esc(c.grade)}</b>
+    <p class="sub">最近成交 ${money(latest(c))} · 当前售价 ${money(c.price)}</p>
+    <label for="review-method">${dual("Pricing method","定價方式")}</label>
+    <select id="review-method" class="field">${options}</select>
+    <div id="review-fixed">
+      <label for="amount">新售价（元）</label>
+      <input class="field" id="amount" type="number" step="0.01" value="${suggested(c)}">
+    </div>
+    <div id="review-percent" hidden>
+      <label for="review-rate">${dual("Percentage of last sale (%)","最近成交價的調整幅度（%）")}</label>
+      <input class="field" id="review-rate" type="number" inputmode="decimal" min="0" step="0.01" value="${Math.abs(c.markup)}">
+      <p class="quote-preview"><span>建议售价</span><strong id="review-preview" aria-live="polite"></strong></p>
+      <p class="smallnote">${dual("Saving updates the shop price and keeps this rule for future reviews.","儲存後會更新店舖售價，並沿用此比例計算日後的建議售價。")}</p>
+    </div>
+    <div class="actions">${button("取消","close")}${button("确认保存","saveprice:"+c.id,"primary")}</div>`,"reviewEdit",c.id);
+  function refresh(){
+    const percent=$("#review-method").value!=="fixed";
+    $("#review-fixed").hidden=percent;
+    $("#review-percent").hidden=!percent;
+    const quote=reviewQuote(c);
+    $("#review-preview").textContent=quote?money(quote.price):"—";
+    $(".modal .primary").dataset.act=(percent?"applyReviewRate:":"saveprice:")+c.id;
+    error("");
+  }
+  $("#review-method").onchange=refresh;
+  $("#review-rate").oninput=refresh;
+  refresh();
+}
+function reviewQuote(c){
+  const field=$("#review-rate");
+  if(!field.value.trim() || !field.validity.valid)return null;
+  const magnitude=field.valueAsNumber;
+  const rate=$("#review-method").value==="discount"?-magnitude:magnitude;
+  if(!Number.isFinite(rate)||rate<=-100||rate>1000)return null;
+  return {rate,price:suggested({...c,markup:rate})};
+}
+function applyReviewRate(c){
+  if(role!=="老板"||dialog!=="reviewEdit"||detailId!==c?.id||!c?.pending)return false;
+  const quote=reviewQuote(c);
+  if(!quote){
+    error($("#review-method").value==="discount"
+      ?dual("Enter a discount from 0% to 99.99%, with up to two decimals.","請輸入 0% 至 99.99% 的折扣幅度，最多兩位小數。")
+      :dual("Enter a premium from 0% to 1,000%, with up to two decimals.","請輸入 0% 至 1,000% 的溢價幅度，最多兩位小數。"));
+    return false;
+  }
+  if(quote.price<=0||quote.price>99999999){error("请输入大于 0 且小于一亿元的金额。");return false}
+  if(c.markup!==quote.rate)activity(c.name+" · 定价规则调整为 "+pct(quote.rate));
+  c.markup=quote.rate;
+  reprice(c,quote.price,"老板同意建议价");
+  toast("已保存");
+  return true;
+}
+function mobileRail(){
+  const tabs=[["home","home","Overview","總覽"],["review","cards","Review","審價"],["intake","scan","Intake","收卡"],["tag","tag","Labels","價錢牌"]];
+  $("#side").innerHTML='<nav>'+tabs.map(([id,icon,en,hk])=>'<button class="'+(page===id?'selected':'')+'" data-nav="'+id+'">'+ico(icon)+dual(en,hk)+'</button>').join('')+'</nav>';
+  $("#bar").innerHTML='<strong class="wordmark">SlabPilot</strong>'+languageControl()+'<button id="menu" class="more" aria-label="'+dual('Menu','選單')+'">⋯</button>';
+}
+function reviewScreen(){
+  const c=queue()[0];
+  if(!state.items.length)return heading("滑动审价","",button("扫码入库","scan"))+'<p class="empty">'+dual("No cards on display.","暫無在櫃卡牌。")+'</p>';
+  if(!c||role!=="老板")return reviews();
+  return '<div class="sectiontitle"><h1>'+dual('Price review','滑動審價')+'</h1><small>'+queue().length+dual(' pending',' 張待處理')+'</small></div><article id="swipe" data-id="'+c.id+'" class="swipe"><span class="swipehint"></span>'+slab(c)+'<h2>'+translate(c.name)+'</h2><small>'+series(c)+' · '+cardNumber(c)+' · '+c.grade+' · '+esc(c.loc)+'</small><p class="loss">'+dual('Market change ','市場變動 ')+pct(delta(c))+'</p><div class="quote"><div><small>当前售价</small><b>'+money(c.price)+'</b></div><div><small>建议售价</small><b>'+money(suggested(c))+'</b></div></div></article><p class="gesture">最近成交 '+money(latest(c))+' · 定价规则 '+pct(c.markup)+'</p><div class="choices">'+button('保留','keep:'+c.id)+button('修改','edit:'+c.id)+button('同意','accept:'+c.id,'primary')+'</div><p class="gesture">'+dual('Swipe left to keep · up to edit · right to accept','左滑保留 · 上滑修改 · 右滑同意')+'</p>'+button('模拟成交','simulate:'+c.id);
+}
+function intakeScreen(){
+  const cards=intakeCards(),next=intakeCatalog.some(c=>!cards.some(row=>row.cert===c.cert));
+  return '<h1>'+dual('Card intake','店舖收卡')+'</h1><div class="scanbox"><button data-act="psaCamera" class="openCamera"><span class="scannerframe"><span class="scanstrip"><b>SlabPilot</b><small>PSA 10</small><img src="sample-barcode.svg" alt=""><span>DEMO-101</span></span></span><b>'+dual('Scan PSA barcode','掃描 PSA 條碼')+'</b><small>'+dual('Scan multiple graded cards','可連續掃描多張鑑定卡')+'</small></button><button class="usecard" data-act="batchNext" '+(next?'':'disabled')+'>'+dual('Use sample card','使用示範卡')+'</button></div>'+
+  '<details class="manual"><summary>'+dual('Enter a barcode','手動輸入條碼')+'</summary><form id="batch-form"><input id="batch-code" class="field" placeholder="DEMO-101 – DEMO-104" maxlength="80"><button class="btn">查询并加入</button></form></details><div id="batch-notice" role="status">'+esc(intakeNotice)+'</div><div id="batch-verify">'+(lastOfficialCert?officialLink(lastOfficialCert):'')+'</div>'+
+  '<div class="sectiontitle"><h2>'+dual('Intake list','本次收卡清單')+'</h2>'+(cards.length?button('新建清单','batchReset'):'')+'</div>'+
+  (cards.map(intakeRow).join('')||'<p class="empty">'+dual('Scan a card to start your list.','掃描第一張鑑定卡以建立清單。')+'</p>')+
+  '<footer class="intaketotal"><b>'+cards.length+dual(' cards',' 張')+'</b><div><small>'+dual('Total reference value','參考價合計')+'</small><strong>'+money(cards.reduce((n,c)=>n+c.reference,0))+'</strong></div></footer>'+(cards.some(c=>c.reference===null)?'<p>共 '+cards.length+' 张，已估 '+cards.filter(c=>c.reference!==null).length+' 张。合计仅包含有参考价的卡。</p>':'');
+}
+function renderScreen(){
+  mobileRail();
+  const pages={home:homeScreen,review:reviewScreen,intake:intakeScreen,tag:devices,log:activityScreen};
+  $("#app").innerHTML=pages[page]();
+  if(page==="review")bindSwipe();
+  if(page==="home")bindStock();
+  if(location.hash==="#counter")document.body.classList.add("counter-only");
+}
+document.addEventListener("click",e=>{
+ if(e.target.closest("#menu"))modal(dual("Shop menu","店舖選單"),'<div class="menulist">'+button("扫码入库","scan")+'<button class="btn" data-nav="log">操作记录</button><label>'+dual("Role","身份")+' <select id="role"><option value="老板" '+(role==="老板"?'selected':'')+'>老板</option><option value="店员" '+(role==="店员"?'selected':'')+'>店员</option></select></label></div>',"menu");
+});
+document.addEventListener("change",e=>{if(e.target.id==="stocksort"){sort=e.target.value;render()}});
+function mobileBack(){if(dialog)closeModal();else if(location.hash==="#counter")return false;else if(page!=="home")navigate("home");else return false;return true}

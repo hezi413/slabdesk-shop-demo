@@ -1,0 +1,5 @@
+build/
+__pycache__/
+assets/*
+!assets/mobile.css
+!assets/sample-barcode.svg
