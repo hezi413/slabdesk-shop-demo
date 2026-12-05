@@ -43,9 +43,15 @@ function startPhotoUpload(destination="intake"){
       status.textContent=dual("Choose a photo under 20 MB.","請選擇 20 MB 以內的圖片。");return;
     }
     choose.disabled=true;status.textContent=dual("Opening photo…","正在開啟圖片…");
-    const url=URL.createObjectURL(file);
     try{
-      const image=new Image();image.src=url;await image.decode();
+      const image=new Image();
+      image.src=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      if(session!==cameraSession)return;
+      await image.decode();
       if(session!==cameraSession)return;
       const canvas=cardCanvas(image,image.naturalWidth,image.naturalHeight);
       if(!canvas)throw Error();
@@ -53,7 +59,7 @@ function startPhotoUpload(destination="intake"){
       await recognizeCardImage(canvas,destination,session,config,true);
     }catch{
       if(session===cameraSession){choose.disabled=false;status.textContent=dual("Could not open this image. Choose another photo.","未能開啟圖片，請另選一張。")}
-    }finally{URL.revokeObjectURL(url)}
+    }
   };
 }
 
