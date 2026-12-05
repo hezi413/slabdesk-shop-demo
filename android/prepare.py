@@ -12,6 +12,7 @@ s=s.replace('case "edit":case "rule":return priceModal(c,a==="rule");',
             'case "edit":return page==="review" && c.pending ? reviewPriceModal(c) : priceModal(c,false);\n'
             ' case "rule":return priceModal(c,true);\n'
             ' case "applyReviewRate":if(!applyReviewRate(c))return;break;')
+s=s.replace('dual("Upload photo","上傳圖片")','dual("Choose from gallery","從相簿選圖")')
 start=s.index("  return codes.map(row=>")
 end=s.index("\n}",start)
 s=s[:start]+"  return codes.map(readIntakeEntry).filter(Boolean);"+s[end:]

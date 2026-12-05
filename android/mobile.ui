@@ -69,6 +69,7 @@ function reviewScreen(){
 function intakeScreen(){
   const cards=intakeCards(),next=intakeCatalog.some(c=>!cards.some(row=>row.cert===c.cert));
   return '<h1>'+dual('Card intake','店舖收卡')+'</h1><div class="scanbox"><button data-act="realScan" class="openCamera"><span class="scannerframe">'+ico("scan")+'</span><b>'+dual('Scan a card','掃描卡牌')+'</b><small>'+dual('Raw · PSA · CGC','裸卡 · PSA · CGC')+'</small></button><button class="usecard" data-act="batchNext" '+(next?'':'disabled')+'>'+dual('Use sample card','使用示範卡')+'</button></div>'+
+  button(dual('Choose from gallery','從相簿選圖'),'uploadPhoto:intake','fullwidth')+
   '<div class="actions">'+button(dual('Service settings','辨識服務設定'),'scanSetup')+button(dual('Barcode scanner','條碼掃描'),'psaCamera')+'</div><details class="manual"><summary>'+dual('Enter a barcode','手動輸入條碼')+'</summary><form id="batch-form"><input id="batch-code" class="field" placeholder="DEMO-101 – DEMO-104" maxlength="80"><button class="btn">查询并加入</button></form></details><div id="batch-notice" role="status">'+esc(intakeNotice)+'</div><div id="batch-verify">'+(lastOfficialCert?officialLink(lastOfficialCert):'')+'</div>'+
   '<div class="sectiontitle"><h2>'+dual('Intake list','本次收卡清單')+'</h2>'+(cards.length?button('新建清单','batchReset'):'')+'</div>'+
   (cards.map(intakeRow).join('')||'<p class="empty">'+dual('Scan a card to start your list.','掃描第一張卡以建立清單。')+'</p>')+

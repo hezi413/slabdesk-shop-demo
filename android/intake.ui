@@ -7,22 +7,66 @@ const comparableSales={
 function realCard(c){return c?.source==="scan"||c?.source==="psa"}
 function entryKey(c){return c.kind==="raw"?c.uid:c.kind==="cgc"?"cgc-"+c.cert:c.cert}
 function identityText(c){return c.kind==="raw"?dual("Raw","裸卡")+" · "+c.condition:[c.grade,c.designation].filter(Boolean).join(" · ")}
+const auctionSamples = {
+  pikachu: [
+    {lot:"307300350355", date:"2026-12-03", usd:2126.10, record:"/cert/87184070/psa"},
+    {lot:"800603646798", date:"2026-09-09", usd:2950, record:"/cert/92605517/psa"},
+    {lot:"287552955287", date:"2026-09-06", usd:2850, record:"/cert/83146653/psa"}
+  ],
+  blastoise: [
+    {lot:"406863055674", date:"2026-04-27", usd:10700, record:"/cardfacts/non-sports-cards/1999-nintendo-pokemon-game/blastoise-holo-1st-edition-2/605247"},
+    {lot:"286958283828", date:"2025-12-01", usd:8350, record:"/cardfacts/non-sports-cards/1999-nintendo-pokemon-game/blastoise-holo-1st-edition-2/605247"}
+  ],
+  mewtwo: [
+    {lot:"800849325919", date:"2026-11-05", usd:8350, record:"/cert/28272162/psa"},
+    {lot:"900034101778", date:"2026-11-02", usd:11100, record:"/cert/28272162/psa"}
+  ]
+};
+const sampleUsdHkd=7.80;
+function sampleHkd(sale){return Math.round(sale.usd*sampleUsdHkd*100)/100}
+function sampleCardKey(card){
+  if(!realCard(card))return intakeCatalog.some(c=>c.id===card.id&&c.grade===card.grade)?card.id:"";
+  if(card.kind!=="psa"&&card.source!=="psa")return "";
+  const name=String(card.name).trim().toLowerCase(), edition=String(card.edition).trim().toLowerCase();
+  const number=String(card.cardNumber).replace(/\s/g,"").toLowerCase();
+  if(!/\b(english|en)\b|英文|英版/.test(edition))return "";
+  if(/japanese|日版|日文|celebrations|classic collection|精靈寶可夢經典|reprint|reverse holo|base set ii|world champ|base set 2|proxy|replica|復刻|复刻|重印|unlimited|無限版/.test(edition))return "";
+  if(card.grade==="PSA 10"&&/^(?:#|svp)?0?85$/.test(number)&&/^(?:pikachu(?: with (?:grey|gray) felt hat|\/(?:grey|gray) felt hat)?|梵高皮卡丘|van gogh pikachu)$/.test(name)&&/black star promo|\bsvp\b|scarlet.{1,6}violet.*promo/.test(edition)&&/felt hat|van gogh|梵高/.test(name+" "+edition))return "pikachu";
+  if(card.grade!=="PSA 9"||!/(?:base set\b|基本系列)/.test(edition)||!/(?:1st|first) edition|初版/.test(edition)||!/\bholo(?:graphic)?\b|閃卡/.test(edition))return "";
+  if(["blastoise","水箭龜","水箭龟"].includes(name)&&/^#?0*2(?:\/102)?$/.test(number))return "blastoise";
+  if(["mewtwo","超夢","超梦"].includes(name)&&/^#?0*10(?:\/102)?$/.test(number))return "mewtwo";
+  return "";
+}
+function salesFor(card){return auctionSamples[sampleCardKey(card)]||[]}
+function auctionSection(card){
+  const sales=salesFor(card);
+  if(!sales.length)return "";
+  const note=dual("Historical eBay auctions recorded by PSA. Tap a sale to use its value. Demo conversion: US$1 = HK$7.80.","PSA 收錄的 eBay 歷史拍賣。點選一筆作參考價。示範換算：US$1 = HK$7.80。");
+  return '<h3>'+dual("eBay auction results","eBay 拍賣成交")+'</h3><p class="smallnote">'+note+'</p>'+sales.map(sale=>{
+    const id="ebay-"+sale.lot;
+    const amount=sale.usd.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+    return '<button class="sale-option" data-sale="'+id+'" aria-pressed="'+(card.sale===id)+'"><span><b>eBay</b><small>'+sale.date+'</small></span><span><strong>US$'+amount+'</strong><small>≈ '+money(sampleHkd(sale))+(card.sale===id?' · '+dual('Selected','已選'):'')+'</small></span></button><p class="smallnote"><a rel="external" href="https://www.psacard.com'+sale.record+'">'+dual("PSA record","PSA 紀錄")+'</a> · <a rel="external" href="https://www.ebay.com/itm/'+sale.lot+'">eBay #'+sale.lot+'</a></p>';
+  }).join("");
+}
 function readIntakeEntry(row){
   const cert=typeof row==="string"?row:row?.cert;
   const card=intakeCatalog.find(c=>entryKey(c)===cert);
   if(card&&!realCard(row)){
+    const historical=salesFor(card).find(sale=>"ebay-"+sale.lot===row?.sale);
+    if(historical)return {...card,sale:row.sale,reference:sampleHkd(historical)};
     const chosen=comparableSales[card.id]?.find(([p,d])=>p+"@"+d===row?.sale);
     return {...card,sale:chosen?row.sale:null,reference:chosen?chosen[2]:card.reference};
   }
   if(realCard(row)&&typeof row.name==="string"&&typeof row.grade==="string"){
     if(row.kind==="raw"? !/^raw-[a-z0-9-]+$/.test(row.uid):!/^\d{1,20}$/.test(cert))return;
-    return {...row,reference:null};
+    const selected=salesFor(row).find(sale=>"ebay-"+sale.lot===row.sale);
+    return {...row,reference:selected?sampleHkd(selected):null};
   }
 }
 function intakeDetails(cert){
   const card=intakeCards().find(c=>entryKey(c)===cert);if(!card)return;
   if(realCard(card)){
-    modal(dual("Card details","卡牌詳情"),'<h3>'+esc(card.name)+' · '+esc(identityText(card))+'</h3><p>'+esc(card.edition)+' · '+esc(card.cardNumber)+'</p><p>'+esc(card.cert)+'</p><p>'+dual("Pricing pending","待接入行情")+'</p>',"intakeDetails",cert);return;
+    modal(dual("Card details","卡牌詳情"),'<h3>'+esc(card.name)+' · '+esc(identityText(card))+'</h3><p>'+esc(card.edition)+' · '+esc(card.cardNumber)+'</p><p>'+esc(card.cert)+'</p>'+(auctionSection(card)||dual("Pricing pending","待接入行情")),"intakeDetails",cert);return;
   }
   const sales=card.source==="psa"?[]:comparableSales[card.id]||[];
   const lowest=Math.min(...sales.map(entry=>entry[2]));
@@ -31,17 +75,21 @@ function intakeDetails(cert){
     return `<button class="sale-option" data-sale="${id}" aria-pressed="${card.sale===id}"><span><b>${platform}</b><small>${date}</small></span><span><strong>${money(price)}</strong><small>${[price===lowest?dual("Lowest","最低價"):"",card.sale===id?dual("Selected","已選"):""].filter(Boolean).join(" · ")}</small></span></button>`;
   });
   modal(dual("Select reference price","選擇參考價"),`<h3>${esc(translate(card.name))} · ${esc(card.grade)}</h3><p class="sub">${esc(card.edition||series(card)+" · "+cardNumber({...card,no:card.no||"085"}))} · ${esc(cert)}</p><p>${dual("Current reference","目前參考價")} <b>${card.reference===null?translate("暂无参考价"):money(card.reference)}</b></p>`+
-    (sales.length?'<p class="smallnote">'+dual("Recent simulated sales for this edition and grade. Tap a sale to use its price.","以下為同版本、同評級的近期模擬成交。點選一筆即可採用該價格。")+'</p>'+rows.join(""):'<p>暂无参考价</p>'),"intakeDetails",cert);
+    auctionSection(card)+(sales.length?'<p class="smallnote">'+dual("Recent simulated sales for this edition and grade. Tap a sale to use its price.","以下為同版本、同評級的近期模擬成交。點選一筆即可採用該價格。")+'</p>'+rows.join(""):'<p>暂无参考价</p>'),"intakeDetails",cert);
 }
 function chooseSale(id){
   if(dialog!=="intakeDetails")return;
-  const cards=intakeCards(),card=cards.find(c=>c.cert===detailId);
-  if(!card||!comparableSales[card.id]?.some(([p,d])=>p+"@"+d===id))return;
+  const cards=intakeCards(),card=cards.find(c=>entryKey(c)===detailId);
+  if(!card)return;
+  const historical=salesFor(card).some(sale=>"ebay-"+sale.lot===id);
+  if(!historical&&!comparableSales[card.id]?.some(([p,d])=>p+"@"+d===id))return;
   card.sale=id;saveIntake(cards);closeModal();render();
 }
 function intakeRow(c){
+  const historical=salesFor(c).find(sale=>"ebay-"+sale.lot===c.sale);
+  const origin=historical?"eBay · "+historical.date:!realCard(c)?dual("Simulated","模擬行情"):"";
   const price=c.reference===null?dual("Pricing pending","待接入行情"):money(c.reference);
-  return `<div class="stock intake-row"><button class="intake-open" data-intake="${esc(entryKey(c))}">${realCard(c)?"":thumbnail(c)}<span><b>${esc(translate(c.name))}</b><small>${esc(identityText(c))} ${esc(c.cert)}</small></span><strong>${price}</strong> ›</button><button class="remove" aria-label="${dual("Remove","移除")} ${esc(entryKey(c))}" data-act="batchRemove:${esc(entryKey(c))}">×</button></div>`;
+  return `<div class="stock intake-row"><button class="intake-open" data-intake="${esc(entryKey(c))}">${realCard(c)?"":thumbnail(c)}<span><b>${esc(translate(c.name))}</b><small>${esc(identityText(c))} ${esc(c.cert)}</small></span><strong>${price}${origin?"<small>"+origin+"</small>":""}</strong> ›</button><button class="remove" aria-label="${dual("Remove","移除")} ${esc(entryKey(c))}" data-act="batchRemove:${esc(entryKey(c))}">×</button></div>`;
 }
 document.addEventListener("click",e=>{
   const el=e.target.closest("[data-intake],[data-sale]");if(!el)return;

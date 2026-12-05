@@ -25,42 +25,6 @@ function scannerSettings(destination="intake",upload=false){
   };
 }
 
-function startPhotoUpload(destination="intake"){
-  const config=scannerConfig();
-  if(!config.token)return scannerSettings(destination,true);
-  stopCamera();
-  modal(dual("Upload card photo","上傳卡牌圖片"),
-    '<p class="sub">'+dual("Choose one card front. For PSA or CGC, include the grading label.","請選擇一張卡面相片。PSA 或 CGC 卡請拍齊盒標。")+'</p>'+
-    '<input type="file" hidden id="scan-file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp">'+
-    '<div class="scan-view" hidden></div><p id="scan-status" role="status">JPG · PNG · WebP</p>'+
-    '<button type="button" id="scan-capture" class="btn primary fullwidth">'+dual("Choose photo","選擇圖片")+'</button>',"psaCamera");
-  const session={};cameraSession=session;
-  const fileInput=$("#scan-file"),choose=$("#scan-capture"),status=$("#scan-status");
-  choose.onclick=()=>fileInput.click();
-  fileInput.onchange=async()=>{
-    const file=fileInput.files[0];fileInput.value="";
-    if(!file||session!==cameraSession)return;
-    if(!(file.type?/^image\/(jpeg|png|webp)$/i.test(file.type):/\.(jpe?g|png|webp)$/i.test(file.name))){
-      status.textContent=dual("Choose a JPG, PNG or WebP file.","請選擇 JPG、PNG 或 WebP 圖片。");return;
-    }
-    if(file.size>20*1024*1024){
-      status.textContent=dual("Choose a photo under 20 MB.","請選擇 20 MB 以內的圖片。");return;
-    }
-    choose.disabled=true;status.textContent=dual("Opening photo…","正在開啟圖片…");
-    const url=URL.createObjectURL(file);
-    try{
-      const image=new Image();image.src=url;await image.decode();
-      if(session!==cameraSession)return;
-      const canvas=cardCanvas(image,image.naturalWidth,image.naturalHeight);
-      if(!canvas)throw Error();
-      $(".scan-view").hidden=false;
-      await recognizeCardImage(canvas,destination,session,config,true);
-    }catch{
-      if(session===cameraSession){choose.disabled=false;status.textContent=dual("Could not open this image. Choose another photo.","未能開啟圖片，請另選一張。")}
-    }finally{URL.revokeObjectURL(url)}
-  };
-}
-
 function realCard(card){return card?.source==="scan"||card?.source==="psa"}
 function entryKey(card){
   if(card.kind==="raw")return card.uid;

@@ -20,12 +20,15 @@ run(jdk/"bin/java.exe","-cp",bt/"lib/d8.jar","com.android.tools.r8.D8","--min-ap
 with zipfile.ZipFile(build/"resources.apk","a") as z:
     z.write(build/"classes.dex","classes.dex",zipfile.ZIP_DEFLATED)
 run(bt/"zipalign.exe","-f","4",build/"resources.apk",build/"aligned.apk")
-store=build/"pilot-trial.p12"
-pw=build/"signing-password"
+signing_dir=Path(os.environ.get("SLABPILOT_SIGNING_DIR",build))
+store=signing_dir/"pilot-trial.p12"
+pw=signing_dir/"signing-password"
+if signing_dir!=build and not (store.is_file() and pw.is_file()):
+    raise RuntimeError("The selected signing directory must contain the existing key and password file.")
 if not store.exists():
     pw.write_text(secrets.token_hex(32),encoding="ascii")
     run(jdk/"bin/keytool.exe","-genkeypair","-keystore",store,"-storepass:file",pw,"-alias","slabpilot","-keyalg","RSA","-keysize","3072","-validity","3650","-dname","CN=SlabPilot Trial")
-apk=build/"SlabPilot-Android-0.3.1.apk"
+apk=build/"SlabPilot-Android-0.3.3.apk"
 signer=bt/"lib/apksigner.jar"
 run(jdk/"bin/java.exe","-jar",signer,"sign","--ks",store,"--ks-pass","file:"+str(pw),"--out",apk,build/"aligned.apk")
 run(jdk/"bin/java.exe","-jar",signer,"verify","--verbose",apk)

@@ -2,15 +2,15 @@ const scannerKey="slabpilot-scanner-v1";
 function scannerConfig(){
   try{return JSON.parse(localStorage.getItem(scannerKey))||{}}catch{return {}}
 }
-function scannerSettings(destination="intake"){
+function scannerSettings(destination="intake",upload=false){
   const config=scannerConfig();
-  modal(dual("Recognition service","辨識服務"),'<label>HTTPS URL<input id="scan-host" class="field" type="url" placeholder="https://…" value="'+esc(config.host||"")+'"></label><label>'+dual("Shop access token","店舖連線碼")+'<input id="scan-token" class="field" type="password" autocomplete="off" value="'+esc(config.token||"")+'"></label><button id="scan-connect" class="btn primary">'+dual("Save connection","儲存連線設定")+'</button>',"scanSetup");
+  modal(dual("Recognition service","辨識服務"),'<label>HTTPS URL<input id="scan-host" class="field" type="url" placeholder="https://…" value="'+esc(config.host||"https://slabpilot-recognition.slabpilot-hk-hezi413.workers.dev")+'"></label><label>'+dual("Shop access token","店舖連線碼")+'<input id="scan-token" class="field" type="password" autocomplete="off" value="'+esc(config.token||"")+'"></label><button id="scan-connect" class="btn primary">'+dual("Save connection","儲存連線設定")+'</button>',"scanSetup");
   $("#scan-connect").onclick=()=>{
     try{
       const host=new URL($("#scan-host").value.trim()),token=$("#scan-token").value.trim();
       if(host.protocol!=="https:"||host.username||host.password||!token)throw Error();
       localStorage.setItem(scannerKey,JSON.stringify({host:host.origin,token}));
-      closeModal();startRealScan(destination);
+      closeModal();if(upload)startPhotoUpload(destination);else startRealScan(destination);
     }catch{error(dual("Enter an HTTPS service address and shop access token.","請填寫 HTTPS 服務地址和店舖連線碼。"))}
   };
 }
