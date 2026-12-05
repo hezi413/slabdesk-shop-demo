@@ -1,0 +1,21 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {recognize} from "./worker.mjs";
+const env={SHOP_SCAN_TOKEN:"local-shop",DEEPSEEK_API_KEY:"local-model"};
+function req(token="local-shop"){
+ return new Request("https://shop.test/v1/psa/recognize",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"image/jpeg"},body:new Uint8Array([255,216,255,217])});
+}
+const card={cert:"00123456",grade:"9",cardNumber:"085",edition:"SVP English",name:"Pikachu"};
+test("calls the vision API and preserves leading zeros",async()=>{
+ const r=await recognize(req(),env,async(url,opts)=>{
+  assert.equal(url,"https://api.deepseek.com/chat/completions");const payload=JSON.parse(opts.body);
+  assert.equal(payload.model,"deepseek-flash");assert.match(payload.messages[1].content[1].image_url.url,/^data:image\/jpeg;base64,/);
+  return Response.json({choices:[{message:{content:JSON.stringify({...card,isPsa:true,price:99})}}]});
+ });assert.deepEqual(await r.json(),card);
+});
+test("handles missing secrets, access denial, other slabs and unusable responses",async()=>{
+ assert.equal((await recognize(req(),{})).status,503);assert.equal((await recognize(req("other"),env)).status,401);
+ for(const [content,status] of [['{"isPsa":false}',422],["invalid",502]]){
+  const r=await recognize(req(),env,async()=>Response.json({choices:[{message:{content}}]}));assert.equal(r.status,status);
+ }
+});

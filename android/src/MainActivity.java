@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
                 Uri uri=req.getUrl();
                 String path=uri.getPath();
+                if ("https".equals(uri.getScheme()) && !HOST.equals(uri.getHost()) && "/v1/psa/recognize".equals(path) && !req.isForMainFrame())return null;
                 if ("https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && path!=null && path.matches("/[a-zA-Z0-9._-]+")) {
                     String name=path.substring(1);
                     String mime=name.endsWith(".js")?"text/javascript":name.endsWith(".css")?"text/css":name.endsWith(".png")?"image/png":name.endsWith(".svg")?"image/svg+xml":"text/html";
@@ -80,6 +81,7 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() {
         web.evaluateJavascript("typeof mobileBack==='function' && mobileBack()",value->{if(!"true".equals(value))finish();});
     }
-    @Override protected void onPause(){web.evaluateJavascript("if(typeof dialog!=='undefined' && dialog==='psaCamera')closeModal()",null);web.onPause();super.onPause();}
+    @Override protected void onStop(){super.onStop();web.evaluateJavascript("if(typeof dialog!=='undefined' && dialog==='psaCamera')closeModal()",null);}
+    @Override protected void onPause(){web.onPause();super.onPause();}
     @Override protected void onResume(){super.onResume();if(web!=null)web.onResume();}
 }

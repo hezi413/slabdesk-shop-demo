@@ -6,12 +6,14 @@ assets=root/"assets"
 p=assets/"app.js"
 s=(dist/"app.js").read_text(encoding="utf8")
 start=s.index("function renderScreen()")
-partials="\n".join((root/name).read_text(encoding="utf-8-sig") for name in ["mobile.ui","store.ui","intake.ui"])
+partials="\n".join((root/name).read_text(encoding="utf-8-sig") for name in ["mobile.ui","store.ui","intake.ui","real-scan.ui"])
 s=s[:start]+partials+"\n"+s[s.index("function navigate(",start):]
 s=s.replace('case "edit":case "rule":return priceModal(c,a==="rule");',
             'case "edit":return page==="review" && c.pending ? reviewPriceModal(c) : priceModal(c,false);\n'
             ' case "rule":return priceModal(c,true);\n'
             ' case "applyReviewRate":if(!applyReviewRate(c))return;break;')
+s=s.replace('case "psaCamera":return openPsaCamera();','case "realScan":return startRealScan();\n case "scanSetup":return scannerSettings();\n case "psaCamera":return openPsaCamera();')
+s=s.replace('session.stream?.getTracks()', 'session.controller?.abort();session.stream?.getTracks()')
 start=s.index("  return codes.map(row=>")
 end=s.index("\n}",start)
 s=s[:start]+"  return codes.map(readIntakeEntry).filter(Boolean);"+s[end:]

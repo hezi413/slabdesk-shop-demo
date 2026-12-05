@@ -12,11 +12,14 @@ function readIntakeEntry(row){
     return {...card,sale:chosen?row.sale:null,reference:chosen?chosen[2]:card.reference};
   }
   if(row?.source==="psa" && /^\d{1,15}$/.test(cert) && typeof row.name==="string" && typeof row.grade==="string"){
-    return {cert,name:row.name,grade:row.grade,edition:String(row.edition||""),reference:null,source:"psa"};
+    return {cert,name:row.name,grade:row.grade,edition:String(row.edition||""),cardNumber:String(row.cardNumber||""),reference:null,source:"psa"};
   }
 }
 function intakeDetails(cert){
   const card=intakeCards().find(c=>c.cert===cert);if(!card)return;
+  if(card.source==="psa"){
+    modal(dual("PSA slab","PSA 鑑定卡"),'<h3>'+esc(card.name)+' · '+esc(card.grade)+'</h3><p>'+esc(card.edition)+' · '+esc(card.cardNumber)+'</p><p>PSA '+esc(card.cert)+'</p><p>'+dual("Pricing pending","待接入行情")+'</p>',"intakeDetails",cert);return;
+  }
   const sales=card.source==="psa"?[]:comparableSales[card.id]||[];
   const lowest=Math.min(...sales.map(entry=>entry[2]));
   const rows=sales.map(([platform,date,price])=>{
@@ -33,7 +36,7 @@ function chooseSale(id){
   card.sale=id;saveIntake(cards);closeModal();render();
 }
 function intakeRow(c){
-  const price=c.reference===null?translate("暂无参考价"):money(c.reference);
+  const price=c.reference===null?dual("Pricing pending","待接入行情"):money(c.reference);
   return `<div class="stock intake-row"><button class="intake-open" data-intake="${esc(c.cert)}">${c.source==="psa"?"":thumbnail(c)}<span><b>${esc(translate(c.name))}</b><small>${esc(c.grade)} · ${esc(c.cert)}</small></span><strong>${price}</strong> ›</button><button class="remove" aria-label="${dual("Remove","移除")} ${esc(c.cert)}" data-act="batchRemove:${esc(c.cert)}">×</button></div>`;
 }
 document.addEventListener("click",e=>{

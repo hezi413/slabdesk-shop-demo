@@ -1,0 +1,76 @@
+const scannerKey="slabpilot-scanner-v1";
+function scannerConfig(){
+  try{return JSON.parse(localStorage.getItem(scannerKey))||{}}catch{return {}}
+}
+function scannerSettings(){
+  const config=scannerConfig();
+  modal(dual("Recognition service","辨識服務"),'<label>HTTPS URL<input id="scan-host" class="field" type="url" placeholder="https://…" value="'+esc(config.host||"")+'"></label><label>'+dual("Shop access token","店舖連線碼")+'<input id="scan-token" class="field" type="password" autocomplete="off" value="'+esc(config.token||"")+'"></label><button id="scan-connect" class="btn primary">'+dual("Save connection","儲存連線設定")+'</button>',"scanSetup");
+  $("#scan-connect").onclick=()=>{
+    try{
+      const host=new URL($("#scan-host").value.trim()),token=$("#scan-token").value.trim();
+      if(host.protocol!=="https:"||host.username||host.password||!token)throw Error();
+      localStorage.setItem(scannerKey,JSON.stringify({host:host.origin,token}));
+      closeModal();startRealScan();
+    }catch{error(dual("Enter an HTTPS service address and shop access token.","請填寫 HTTPS 服務地址和店舖連線碼。"))}
+  };
+}
+async function startRealScan(){
+  const config=scannerConfig();if(!config.host||!config.token)return scannerSettings();
+  stopCamera();
+  modal(dual("Scan PSA slab","掃描 PSA 鑑定卡"),'<video id="psa-video" autoplay muted playsinline style="width:100%;max-height:42vh;background:#17241d"></video><p id="scan-status" role="status">'+dual("Frame one slab, including its label and card face.","請對準一張鑑定卡，拍齊頂部標籤及卡面。")+'</p><button disabled id="scan-capture" class="btn primary fullwidth">'+dual("Capture and identify","拍攝並辨識")+'</button>',"psaCamera");
+  const session={controller:new AbortController()};cameraSession=session;
+  const video=$("#psa-video"),capture=$("#scan-capture"),status=$("#scan-status");
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1440}}});
+    if(cameraSession!==session){stream.getTracks().forEach(t=>t.stop());return}
+    session.stream=stream;video.srcObject=stream;await video.play();capture.disabled=false;
+  }catch{if(cameraSession===session)status.textContent=dual("Enable camera access, then reopen the scanner.","請允許使用相機，再重新開啟掃描。");return}
+  capture.onclick=async()=>{
+    if(capture.disabled||session!==cameraSession)return;
+    capture.disabled=true;status.textContent=dual("Reading the PSA label…","正在辨識 PSA 標籤…");
+    const timeout=setTimeout(()=>session.controller.abort(),55000);
+    try{
+      const canvas=document.createElement("canvas"),scale=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
+      canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);
+      canvas.getContext("2d").drawImage(video,0,0,canvas.width,canvas.height);
+      let barcode="";try{barcode=parsePsaCode(new ZXingBrowser.BrowserMultiFormatReader().decodeFromCanvas(canvas).getText())}catch{}
+      const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.90));
+      if(!jpeg)throw Error();
+      const res=await fetch(config.host+"/v1/psa/recognize",{method:"POST",redirect:"error",credentials:"omit",signal:session.controller.signal,headers:{"Content-Type":"image/jpeg",Authorization:"Bearer "+config.token},body:jpeg});
+      if(!res.ok){
+        const messages={401:dual("Check the shop access token.","請檢查店舖連線碼。"),422:dual("Frame one clearly labelled PSA slab and retake.","請對準一張標籤清晰的 PSA 鑑定卡再拍。"),429:dual("Service busy. Try again shortly.","服務繁忙，請稍後再試。")};
+        throw Error(messages[res.status]||"");
+      }
+      const result=await res.json();
+      if(session!==cameraSession)return;
+      const photo=canvas.toDataURL("image/jpeg",.68);
+      stopCamera();confirmRealCard(result,barcode,photo);
+    }catch(e){
+      if(session!==cameraSession)return;
+      const expected=e.message&&![ "TypeError","AbortError" ].includes(e.name)&&!e.message.includes("JSON");
+      status.textContent=expected?e.message:dual("Recognition failed. Check the connection and retake.","辨識失敗，請檢查連線後重拍。");
+      capture.disabled=false;session.controller=new AbortController();
+    }finally{clearTimeout(timeout)}
+  };
+}
+function confirmRealCard(result,barcode,photo){
+  const modelCert=String(result.cert||"");
+  const mismatch=barcode&&modelCert&&barcode!==modelCert;
+  const fields=[["cert","PSA certificate","PSA 證書號",barcode||modelCert],["grade","PSA grade","PSA 評級",String(result.grade||"").replace(/^PSA\s*/i,"")],["cardNumber","Card number","卡牌編號",result.cardNumber],["name","Card name","卡名",result.name],["edition","Edition / language","版本／語言",result.edition]];
+  const controls=fields.map(([key,en,hk,value])=>'<label>'+dual(en,hk)+'<input class="field" required maxlength="180" id="draft-'+key+'" value="'+esc(String(value||""))+'"></label>').join("");
+  const conflict=mismatch?'<p class="err">'+dual("Barcode and printed cert differ. Verify both against the photo.","條碼與標籤辨識結果不同，請核對照片。")+' '+esc(barcode)+' / '+esc(modelCert)+'</p>':"";
+  modal(dual("Confirm slab details","確認鑑定卡資料"),'<details><summary>'+dual("View photo","查看原相")+'</summary><img style="width:100%" src="'+photo+'"></details>'+conflict+'<form id="scan-draft">'+controls+'<div class="actions"><button type="button" class="btn" id="retake">'+dual("Retake","重拍")+'</button><button class="btn primary">'+dual("Add and scan next","確認加入，掃下一張")+'</button></div></form>',"scanDraft");
+  $("#retake").onclick=startRealScan;
+  $("#scan-draft").onsubmit=e=>{
+    e.preventDefault();
+    const card={source:"psa",reference:null};
+    for(const [key] of fields){card[key]=$("#draft-"+key).value.trim();if(!card[key])return error(dual("Complete all fields.","請填妥所有欄位。"))}
+    if(!/^\d{1,15}$/.test(card.cert))return error(dual("Check the PSA certificate digits.","請核對 PSA 證書號數字。"));
+    if(!/^(?:10|[1-9](?:\.5)?)$/.test(card.grade))return error(dual("Enter the printed numerical PSA grade.","請填寫標籤上的 PSA 數字評級。"));
+    const cards=intakeCards();
+    if(cards.some(c=>c.cert===card.cert))return error(dual("This certificate is already on the list.","這張證書已在清單中。"));
+    card.grade="PSA "+card.grade;saveIntake([...cards,card]);
+    intakeNotice=dual("Added ","已加入 ")+card.name+" · "+card.cert;
+    closeModal();render();startRealScan();
+  };
+}

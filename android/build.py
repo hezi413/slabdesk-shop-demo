@@ -25,7 +25,7 @@ pw=build/"signing-password"
 if not store.exists():
     pw.write_text(secrets.token_hex(32),encoding="ascii")
     run(jdk/"bin/keytool.exe","-genkeypair","-keystore",store,"-storepass:file",pw,"-alias","slabpilot","-keyalg","RSA","-keysize","3072","-validity","3650","-dname","CN=SlabPilot Trial")
-apk=build/"SlabPilot-Android-0.2.1.apk"
+apk=build/"SlabPilot-Android-0.3.0.apk"
 signer=bt/"lib/apksigner.jar"
 run(jdk/"bin/java.exe","-jar",signer,"sign","--ks",store,"--ks-pass","file:"+str(pw),"--out",apk,build/"aligned.apk")
 run(jdk/"bin/java.exe","-jar",signer,"verify","--verbose",apk)
