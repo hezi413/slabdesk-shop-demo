@@ -5,6 +5,7 @@ const webScanKey="slabpilot-web-scan-token";
 function scannerConfig(){
   let token="";
   try{token=sessionStorage.getItem(webScanKey)||""}catch{}
+  if(!/^[!-~]+$/.test(token))token="";
   return {host:"https://slabpilot-recognition.slabpilot-hk-hezi413.workers.dev",token};
 }
 
@@ -18,7 +19,7 @@ function scannerSettings(destination="intake"){
   $("#web-scan-settings").onsubmit=e=>{
     e.preventDefault();
     const token=$("#scan-token").value.trim();
-    if(!token)return error(dual("Enter the shop access token.","請填寫店舖連線碼。"));
+    if(!/^[!-~]+$/.test(token))return error(dual("Enter the single-line shop access token.","請填寫單行的店舖連線碼。"));
     try{sessionStorage.setItem(webScanKey,token)}catch{return error(dual("Enable browser storage to scan.","請允許瀏覽器儲存資料以使用掃描功能。"))}
     closeModal();startRealScan(destination);
   };

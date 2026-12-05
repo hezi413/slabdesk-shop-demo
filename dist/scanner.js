@@ -1,3 +1,23 @@
+function scanFailure(status, code){
+  const byCode={
+    model_access:dual("The shop's model credentials need attention. Contact the shop administrator.","模型服務授權有問題，請通知店舖管理員。"),
+    model_balance:dual("The recognition account has insufficient balance. Contact the shop administrator.","辨識服務帳戶餘額不足，請通知店舖管理員。"),
+    model_output:dual("The model returned an incomplete result. Retry this photo.","模型未傳回完整資料，可用原相重試。"),
+    model_timeout:dual("The model took too long to respond. Retry this photo.","模型回應逾時，可用原相重試。"),
+    configuration:dual("The shop recognition service needs configuration.","店舖辨識服務尚待設定。")
+  };
+  const byStatus={
+    400:dual("The service could not read this photo. Retake it.","服務未能讀取此相片，請重拍。"),
+    401:dual("Check the shop access token in Service settings.","請在「辨識服務設定」核對店舖連線碼。"),
+    403:dual("Recognition access was denied for this request.","這次辨識請求被拒絕。"),
+    413:dual("The photo exceeds the upload limit. Retake it.","相片超出上載限制，請重拍。"),
+    415:dual("The photo format was not accepted. Retake it.","相片格式未獲支援，請重拍。"),
+    422:dual("Retake one raw, PSA or CGC card with a clear front.","請重拍一張裸卡、PSA 或 CGC 卡，拍清卡面及盒標。"),
+    429:dual("The service is busy. Wait a moment and retry this photo.","辨識服務繁忙，請稍候再用原相重試。"),
+    504:dual("Recognition timed out. Retry this photo.","辨識逾時，可用原相重試。")
+  };
+  return (byCode[code]||byStatus[status]||dual("The recognition service could not complete this request.","辨識服務暫時未能完成請求。"))+" ("+status+")";
+}
 function cameraPreview(){
   return '<div class="scan-view"><video id="psa-video" muted playsinline autoplay disablepictureinpicture></video><div class="scan-warm"><i aria-hidden="true"></i><span role="status">'+dual("Opening camera…","正在開啟相機…")+'</span></div></div>';
 }
@@ -25,43 +45,65 @@ async function startRealScan(destination="intake"){
   capture.onclick=async()=>{
     if(capture.disabled||session!==cameraSession)return;
     capture.disabled=true;status.textContent=dual("Identifying card…","正在辨識卡牌…");
-    const timeout=setTimeout(()=>session.controller.abort(),55000);
+    const retry=document.createElement("button");
+    retry.type="button";retry.id="scan-retry";retry.className="btn primary fullwidth";retry.hidden=true;
+    retry.textContent=dual("Retry this photo","用原相重試");capture.after(retry);
+    const retake=()=>{
+      capture.disabled=false;capture.textContent=dual("Retake","重拍");capture.onclick=()=>startRealScan(destination);
+    };
     try{
       const canvas=document.createElement("canvas"),scale=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
       canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);
+      if(!canvas.width||!canvas.height)throw Error();
       canvas.getContext("2d").drawImage(video,0,0,canvas.width,canvas.height);
-
-      const photo=canvas.toDataURL("image/jpeg",.68);
-      const small=document.createElement("canvas");
-      const ratio=140/Math.max(canvas.width,canvas.height);
+      const photo=canvas.toDataURL("image/jpeg",.80);
+      const small=document.createElement("canvas"),ratio=140/Math.max(canvas.width,canvas.height);
       small.width=Math.max(1,Math.round(canvas.width*ratio));small.height=Math.max(1,Math.round(canvas.height*ratio));
       small.getContext("2d").drawImage(canvas,0,0,small.width,small.height);
       const thumb=small.toDataURL("image/jpeg",.65);
-      const still=document.createElement("img");still.src=photo;still.alt=dual("Captured card","已拍攝的卡牌");
-      still.className="scan-still";
-      video.replaceWith(still);session.stream.getTracks().forEach(track=>track.stop());
-      capture.disabled=false;capture.textContent=dual("Retake","重拍");
-      capture.onclick=()=>startRealScan(destination);
+      const still=document.createElement("img");still.src=photo;still.alt=dual("Captured card","已拍攝的卡牌");still.className="scan-still";
+      video.replaceWith(still);session.stream.getTracks().forEach(track=>track.stop());retake();
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       if(session!==cameraSession)return;
       let barcode="";try{barcode=parsePsaCode(new ZXingBrowser.BrowserMultiFormatReader().decodeFromCanvas(canvas).getText())}catch{}
-      const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.90));
+      const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.80));
       if(!jpeg)throw Error();
-      const res=await fetch(config.host+"/v1/cards/recognize",{method:"POST",redirect:"error",credentials:"omit",signal:session.controller.signal,headers:{"Content-Type":"image/jpeg",Authorization:"Bearer "+config.token},body:jpeg});
-      if(!res.ok){
-        const messages={401:dual("Check the shop access token.","請檢查店舖連線碼。"),422:dual("Retake one raw, PSA or CGC card with a clear front.","請重拍一張裸卡、PSA 或 CGC 卡，拍清卡面及盒標。"),429:dual("Service busy. Try again shortly.","服務繁忙，請稍後再試。")};
-        throw Error(messages[res.status]||"");
+      const url=config.host+"/v1/cards/recognize";
+      async function identify(){
+        if(session!==cameraSession||retry.disabled)return;
+        retry.disabled=true;retry.hidden=true;
+        status.textContent=dual("Identifying card…","正在辨識卡牌…");
+        const controller=new AbortController();session.controller=controller;
+        const timeout=setTimeout(()=>controller.abort(),75000);
+        let retryable=true;
+        try{
+          const res=await fetch(url,{method:"POST",redirect:"error",credentials:"omit",signal:controller.signal,headers:{"Content-Type":"image/jpeg",Authorization:"Bearer "+config.token},body:jpeg});
+          if(session!==cameraSession)return;
+          const result=await res.json().catch(()=>null);
+          if(!res.ok){
+            retryable=!([400,401,413,415,422].includes(res.status)||["model_access","model_balance","configuration"].includes(result?.error));
+            status.textContent=scanFailure(res.status,result?.error);return;
+          }
+          if(!["raw","psa","cgc"].includes(result?.kind)){
+            status.textContent=scanFailure(502,"model_output");return;
+          }
+          if(session!==cameraSession)return;
+          stopCamera();confirmRealCard(result,barcode,photo,destination,thumb);
+        }catch{
+          if(session!==cameraSession)return;
+          status.textContent=controller.signal.aborted?scanFailure(504,""):
+            dual("Could not reach the recognition service. Retry this photo.","未能連上辨識服務，可用原相重試。");
+        }finally{
+          clearTimeout(timeout);retry.disabled=false;
+          if(session===cameraSession)retry.hidden=!retryable;
+        }
       }
-      const result=await res.json();
+      retry.onclick=identify;await identify();
+    }catch{
       if(session!==cameraSession)return;
-      if(!["raw","psa","cgc"].includes(result.kind))throw Error(dual("Unknown card type. Retake.","未能識別卡牌類型，請重拍。"));
-      stopCamera();confirmRealCard(result,barcode,photo,destination,thumb);
-    }catch(e){
-      if(session!==cameraSession)return;
-      const expected=e.message&&![ "TypeError","AbortError" ].includes(e.name)&&!e.message.includes("JSON");
-      status.textContent=expected?e.message:dual("Recognition failed. Check the connection and retake.","辨識失敗，請檢查連線後重拍。");
-      capture.disabled=false;capture.textContent=dual("Retake","重拍");capture.onclick=()=>startRealScan(destination);
-    }finally{clearTimeout(timeout)}
+      status.textContent=dual("The camera frame could not be saved. Retake the photo.","未能儲存相機畫面，請重拍。");
+      retake();
+    }
   };
 }
 function confirmRealCard(result,barcode,photo,destination,thumb){

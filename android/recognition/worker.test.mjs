@@ -43,3 +43,10 @@ test("shop website and Android can preflight and still need a valid shop token",
  assert.equal(other.status,403);
  assert.equal(other.headers.get("Access-Control-Allow-Origin"),null);
 });
+test("invalid model output and provider account errors are distinct",async()=>{
+ for(const [res,status,error] of [[new Response(null,{status:401}),503,"model_access"],[new Response(null,{status:402}),503,"model_balance"],[new Response(null,{status:429}),429,"provider"],[Response.json({choices:[{message:{content:"  "}}]}),502,"model_output"]]){
+   const response=await recognize(req(),env,async()=>res);
+   assert.equal(response.status,status);
+   assert.equal((await response.json()).error,error);
+ }
+});

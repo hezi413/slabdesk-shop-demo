@@ -26,15 +26,21 @@ export async function recognize(request,env,call=fetch){
   for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
   if(bytes[0]!==255||bytes[1]!==216||bytes[2]!==255)return reply(400,{error:"photo"});
   const parts=[];for(let i=0;i<size;i+=24576)parts.push(btoa(String.fromCharCode(...bytes.subarray(i,i+24576))));
+  const deadline=AbortSignal.timeout(60000);
   try{
     const res=await call("https://api.deepseek.com/chat/completions",{method:"POST",
       headers:{Authorization:"Bearer "+env.DEEPSEEK_API_KEY,"Content-Type":"application/json"},
-      signal:AbortSignal.timeout(45000),body:JSON.stringify({model:"deepseek-flash",response_format:{type:"json_object"},max_tokens:1200,
+      signal:deadline,body:JSON.stringify({model:"deepseek-flash",thinking:{type:"disabled"},response_format:{type:"json_object"},max_tokens:1200,
         messages:[{role:"system",content:multi?multiPrompt:prompt},{role:"user",content:[{type:"text",text:multi?"Identify this card in JSON.":"Transcribe this PSA slab into JSON."},{type:"image_url",image_url:{url:"data:image/jpeg;base64,"+parts.join(""),detail:"high"}}]}]})});
-    if(!res.ok)return reply(res.status===429?429:502,{error:"provider"});
-    const result=JSON.parse((await res.json()).choices[0].message.content);
+    if(!res.ok){
+      if(res.status===401||res.status===403)return reply(503,{error:"model_access"});
+      if(res.status===402)return reply(503,{error:"model_balance"});
+      return reply(res.status===429?429:502,{error:"provider"});
+    }
+    let result;
+    try{result=JSON.parse((await res.json()).choices[0].message.content)}catch{return reply(502,{error:"model_output"})}
     if(multi&&result?.kind==="unsupported")return reply(422,{error:"unsupported"});
-    if(multi&&!["raw","psa","cgc"].includes(result?.kind))throw Error("invalid kind");
+    if(multi&&!["raw","psa","cgc"].includes(result?.kind))return reply(502,{error:"model_output"});
     if(!multi&&result?.isPsa===false)return reply(422,{error:"not_psa"});
     if(!multi&&result?.isPsa!==true)throw Error("invalid result");
     const card={};
@@ -45,7 +51,7 @@ export async function recognize(request,env,call=fetch){
       if(result.kind==="raw"){card.cert="";card.grade=""}
     }
     return reply(200,card);
-  }catch{return reply(502,{error:"recognition"})}
+  }catch{return deadline.aborted?reply(504,{error:"model_timeout"}):reply(502,{error:"provider"})}
 }
 const browserOrigins=new Set([
   origin,
