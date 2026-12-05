@@ -4,4 +4,4 @@ Build the Android shop app from the repository root on Windows with `python andr
 
 The first local build generates a development signing key under `android/build/`. For a phone with the published app installed, use the [signed release](https://github.com/hezi413/slabpilot-downloads/releases/latest/download/SlabPilot-Android.apk) to update it.
 
-Version 0.3.0 adds online PSA photo recognition with DeepSeek. Setup instructions are in [the recognition service guide](recognition/README.md). Sample intake remains available offline.
+Version 0.3.1 supports photo recognition of raw cards, PSA slabs and CGC slabs in inventory and intake. Setup instructions are in [the recognition service guide](recognition/README.md). Sample intake remains available offline.

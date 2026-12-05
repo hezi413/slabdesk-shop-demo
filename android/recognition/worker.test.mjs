@@ -19,3 +19,12 @@ test("handles missing secrets, access denial, other slabs and unusable responses
   const r=await recognize(req(),env,async()=>Response.json({choices:[{message:{content}}]}));assert.equal(r.status,status);
  }
 });
+for(const kind of ["raw","cgc","psa","unsupported"]){
+ test("multi-card contract: "+kind, async()=>{
+  const original=req();
+  const request=new Request("https://shop.test/v1/cards/recognize",original);
+  const result=await recognize(request,env,async()=>Response.json({choices:[{message:{content:JSON.stringify({...card,kind,designation:"Pristine",condition:"NM",price:100})}}]}));
+  assert.equal(result.status,kind==="unsupported"?422:200);
+  if(result.ok)assert.deepEqual(await result.json(),{...card,kind,designation:kind==="cgc"?"Pristine":"",cert:kind==="raw"?"":card.cert,grade:kind==="raw"?"":card.grade});
+ });
+}

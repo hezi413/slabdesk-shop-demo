@@ -4,21 +4,25 @@ const comparableSales={
   blastoise:[["Heritage Auctions","2026-12-03",82000],["eBay","2026-12-01",79500],["SNKRDUNK","2026-11-29",83800]],
   mewtwo:[["SNKRDUNK","2026-12-03",54000],["Heritage Auctions","2026-12-01",55200],["eBay","2026-11-28",52200]]
 };
+function realCard(c){return c?.source==="scan"||c?.source==="psa"}
+function entryKey(c){return c.kind==="raw"?c.uid:c.kind==="cgc"?"cgc-"+c.cert:c.cert}
+function identityText(c){return c.kind==="raw"?dual("Raw","裸卡")+" · "+c.condition:[c.grade,c.designation].filter(Boolean).join(" · ")}
 function readIntakeEntry(row){
   const cert=typeof row==="string"?row:row?.cert;
-  const card=intakeCatalog.find(c=>c.cert===cert);
-  if(card){
+  const card=intakeCatalog.find(c=>entryKey(c)===cert);
+  if(card&&!realCard(row)){
     const chosen=comparableSales[card.id]?.find(([p,d])=>p+"@"+d===row?.sale);
     return {...card,sale:chosen?row.sale:null,reference:chosen?chosen[2]:card.reference};
   }
-  if(row?.source==="psa" && /^\d{1,15}$/.test(cert) && typeof row.name==="string" && typeof row.grade==="string"){
-    return {cert,name:row.name,grade:row.grade,edition:String(row.edition||""),cardNumber:String(row.cardNumber||""),reference:null,source:"psa"};
+  if(realCard(row)&&typeof row.name==="string"&&typeof row.grade==="string"){
+    if(row.kind==="raw"? !/^raw-[a-z0-9-]+$/.test(row.uid):!/^\d{1,20}$/.test(cert))return;
+    return {...row,reference:null};
   }
 }
 function intakeDetails(cert){
-  const card=intakeCards().find(c=>c.cert===cert);if(!card)return;
-  if(card.source==="psa"){
-    modal(dual("PSA slab","PSA 鑑定卡"),'<h3>'+esc(card.name)+' · '+esc(card.grade)+'</h3><p>'+esc(card.edition)+' · '+esc(card.cardNumber)+'</p><p>PSA '+esc(card.cert)+'</p><p>'+dual("Pricing pending","待接入行情")+'</p>',"intakeDetails",cert);return;
+  const card=intakeCards().find(c=>entryKey(c)===cert);if(!card)return;
+  if(realCard(card)){
+    modal(dual("Card details","卡牌詳情"),'<h3>'+esc(card.name)+' · '+esc(identityText(card))+'</h3><p>'+esc(card.edition)+' · '+esc(card.cardNumber)+'</p><p>'+esc(card.cert)+'</p><p>'+dual("Pricing pending","待接入行情")+'</p>',"intakeDetails",cert);return;
   }
   const sales=card.source==="psa"?[]:comparableSales[card.id]||[];
   const lowest=Math.min(...sales.map(entry=>entry[2]));
@@ -37,7 +41,7 @@ function chooseSale(id){
 }
 function intakeRow(c){
   const price=c.reference===null?dual("Pricing pending","待接入行情"):money(c.reference);
-  return `<div class="stock intake-row"><button class="intake-open" data-intake="${esc(c.cert)}">${c.source==="psa"?"":thumbnail(c)}<span><b>${esc(translate(c.name))}</b><small>${esc(c.grade)} · ${esc(c.cert)}</small></span><strong>${price}</strong> ›</button><button class="remove" aria-label="${dual("Remove","移除")} ${esc(c.cert)}" data-act="batchRemove:${esc(c.cert)}">×</button></div>`;
+  return `<div class="stock intake-row"><button class="intake-open" data-intake="${esc(entryKey(c))}">${realCard(c)?"":thumbnail(c)}<span><b>${esc(translate(c.name))}</b><small>${esc(identityText(c))} ${esc(c.cert)}</small></span><strong>${price}</strong> ›</button><button class="remove" aria-label="${dual("Remove","移除")} ${esc(entryKey(c))}" data-act="batchRemove:${esc(entryKey(c))}">×</button></div>`;
 }
 document.addEventListener("click",e=>{
   const el=e.target.closest("[data-intake],[data-sale]");if(!el)return;

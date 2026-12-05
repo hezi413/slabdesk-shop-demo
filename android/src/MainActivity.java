@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
                 Uri uri=req.getUrl();
                 String path=uri.getPath();
-                if ("https".equals(uri.getScheme()) && !HOST.equals(uri.getHost()) && "/v1/psa/recognize".equals(path) && !req.isForMainFrame())return null;
+                if ("https".equals(uri.getScheme()) && !HOST.equals(uri.getHost()) && "/v1/cards/recognize".equals(path) && !req.isForMainFrame())return null;
                 if ("https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && path!=null && path.matches("/[a-zA-Z0-9._-]+")) {
                     String name=path.substring(1);
                     String mime=name.endsWith(".js")?"text/javascript":name.endsWith(".css")?"text/css":name.endsWith(".png")?"image/png":name.endsWith(".svg")?"image/svg+xml":"text/html";
