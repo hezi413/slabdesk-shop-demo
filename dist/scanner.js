@@ -44,69 +44,81 @@ async function startRealScan(destination="intake"){
   }
   capture.onclick=async()=>{
     if(capture.disabled||session!==cameraSession)return;
-    capture.disabled=true;status.textContent=dual("Identifying card…","正在辨識卡牌…");
-    const retry=document.createElement("button");
-    retry.type="button";retry.id="scan-retry";retry.className="btn primary fullwidth";retry.hidden=true;
-    retry.textContent=dual("Retry this photo","用原相重試");capture.after(retry);
-    const retake=()=>{
-      capture.disabled=false;capture.textContent=dual("Retake","重拍");capture.onclick=()=>startRealScan(destination);
-    };
-    try{
-      const canvas=document.createElement("canvas"),scale=Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight));
-      canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);
-      if(!canvas.width||!canvas.height)throw Error();
-      canvas.getContext("2d").drawImage(video,0,0,canvas.width,canvas.height);
-      const photo=canvas.toDataURL("image/jpeg",.80);
-      const small=document.createElement("canvas"),ratio=140/Math.max(canvas.width,canvas.height);
-      small.width=Math.max(1,Math.round(canvas.width*ratio));small.height=Math.max(1,Math.round(canvas.height*ratio));
-      small.getContext("2d").drawImage(canvas,0,0,small.width,small.height);
-      const thumb=small.toDataURL("image/jpeg",.65);
-      const still=document.createElement("img");still.src=photo;still.alt=dual("Captured card","已拍攝的卡牌");still.className="scan-still";
-      video.replaceWith(still);session.stream.getTracks().forEach(track=>track.stop());retake();
-      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-      if(session!==cameraSession)return;
-      let barcode="";try{barcode=parsePsaCode(new ZXingBrowser.BrowserMultiFormatReader().decodeFromCanvas(canvas).getText())}catch{}
-      const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.80));
-      if(!jpeg)throw Error();
-      const url=config.host+"/v1/cards/recognize";
-      async function identify(){
-        if(session!==cameraSession||retry.disabled)return;
-        retry.disabled=true;retry.hidden=true;
-        status.textContent=dual("Identifying card…","正在辨識卡牌…");
-        const controller=new AbortController();session.controller=controller;
-        const timeout=setTimeout(()=>controller.abort(),75000);
-        let retryable=true;
-        try{
-          const res=await fetch(url,{method:"POST",redirect:"error",credentials:"omit",signal:controller.signal,headers:{"Content-Type":"image/jpeg",Authorization:"Bearer "+config.token},body:jpeg});
-          if(session!==cameraSession)return;
-          const result=await res.json().catch(()=>null);
-          if(!res.ok){
-            retryable=!([400,401,413,415,422].includes(res.status)||["model_access","model_balance","configuration"].includes(result?.error));
-            status.textContent=scanFailure(res.status,result?.error);return;
-          }
-          if(!["raw","psa","cgc"].includes(result?.kind)){
-            status.textContent=scanFailure(502,"model_output");return;
-          }
-          if(session!==cameraSession)return;
-          stopCamera();confirmRealCard(result,barcode,photo,destination,thumb);
-        }catch{
-          if(session!==cameraSession)return;
-          status.textContent=controller.signal.aborted?scanFailure(504,""):
-            dual("Could not reach the recognition service. Retry this photo.","未能連上辨識服務，可用原相重試。");
-        }finally{
-          clearTimeout(timeout);retry.disabled=false;
-          if(session===cameraSession)retry.hidden=!retryable;
-        }
-      }
-      retry.onclick=identify;await identify();
-    }catch{
-      if(session!==cameraSession)return;
-      status.textContent=dual("The camera frame could not be saved. Retake the photo.","未能儲存相機畫面，請重拍。");
-      retake();
-    }
+    const canvas=cardCanvas(video,video.videoWidth,video.videoHeight);
+    if(!canvas){status.textContent=dual("Camera frame unavailable. Try again.","未能讀取相機畫面，請再試。");return}
+    recognizeCardImage(canvas,destination,session,config);
   };
 }
-function confirmRealCard(result,barcode,photo,destination,thumb){
+function cardCanvas(source,width,height){
+  if(!width||!height)return null;
+  const canvas=document.createElement("canvas"),scale=Math.min(1,1920/Math.max(width,height));
+  canvas.width=Math.max(1,Math.round(width*scale));canvas.height=Math.max(1,Math.round(height*scale));
+  const ctx=canvas.getContext("2d");
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(source,0,0,canvas.width,canvas.height);
+  return canvas;
+}
+async function recognizeCardImage(canvas,destination,session,config,uploaded=false){
+  const capture=$("#scan-capture"),status=$("#scan-status");
+  const restart=()=>uploaded?startPhotoUpload(destination):startRealScan(destination);
+  capture.disabled=false;capture.textContent=uploaded?dual("Choose another photo","另選圖片"):dual("Retake","重拍");capture.onclick=restart;
+  status.textContent=dual("Identifying card…","正在辨識卡牌…");
+  const retry=document.createElement("button");
+  retry.type="button";retry.id="scan-retry";retry.className="btn primary fullwidth";retry.hidden=true;
+  retry.textContent=dual("Retry this photo","用原相重試");capture.after(retry);
+  try{
+    const photo=canvas.toDataURL("image/jpeg",.80);
+    const small=document.createElement("canvas"),ratio=140/Math.max(canvas.width,canvas.height);
+    small.width=Math.max(1,Math.round(canvas.width*ratio));small.height=Math.max(1,Math.round(canvas.height*ratio));
+    small.getContext("2d").drawImage(canvas,0,0,small.width,small.height);
+    const thumb=small.toDataURL("image/jpeg",.65);
+    const still=document.createElement("img");still.src=photo;still.alt=dual("Captured card","已拍攝的卡牌");still.className="scan-still";
+    const view=$(".scan-view");view.replaceChildren(still);view.classList.add("ready");
+    session.stream?.getTracks().forEach(track=>track.stop());
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    if(session!==cameraSession)return;
+    let barcode="";try{barcode=parsePsaCode(new ZXingBrowser.BrowserMultiFormatReader().decodeFromCanvas(canvas).getText())}catch{}
+    const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.80));
+    if(!jpeg)throw Error();
+    const url=config.host+"/v1/cards/recognize";
+    async function identify(){
+      if(session!==cameraSession||retry.disabled)return;
+      retry.disabled=true;retry.hidden=true;
+      status.textContent=dual("Identifying card…","正在辨識卡牌…");
+      const controller=new AbortController();session.controller=controller;
+      const timeout=setTimeout(()=>controller.abort(),75000);
+      let retryable=true;
+      try{
+        const res=await fetch(url,{method:"POST",redirect:"error",credentials:"omit",signal:controller.signal,headers:{"Content-Type":"image/jpeg",Authorization:"Bearer "+config.token},body:jpeg});
+        if(session!==cameraSession)return;
+        const result=await res.json().catch(()=>null);
+        if(!res.ok){
+          retryable=!([400,401,413,415,422].includes(res.status)||["model_access","model_balance","configuration"].includes(result?.error));
+          status.textContent=uploaded&&res.status===422
+            ?dual("Choose a clearer photo of the card name and number. For PSA or CGC, include the grading label.","請另選一張能看清卡名及卡號的圖片。PSA 或 CGC 卡請拍齊盒標。")+" (422)"
+            :scanFailure(res.status,result?.error);return;
+        }
+        if(!["raw","psa","cgc"].includes(result?.kind)){
+          status.textContent=scanFailure(502,"model_output");return;
+        }
+        if(session!==cameraSession)return;
+        stopCamera();confirmRealCard(result,barcode,photo,destination,thumb,restart,uploaded);
+      }catch{
+        if(session!==cameraSession)return;
+        status.textContent=controller.signal.aborted?scanFailure(504,""):
+          dual("Could not reach the recognition service. Retry this photo.","未能連上辨識服務，可用原相重試。");
+      }finally{
+        clearTimeout(timeout);retry.disabled=false;
+        if(session===cameraSession)retry.hidden=!retryable;
+      }
+    }
+    retry.onclick=identify;await identify();
+  }catch{
+    if(session!==cameraSession)return;
+    status.textContent=dual("Could not prepare this photo. Try another image.","未能處理相片，請換一張再試。");
+  }
+}
+function confirmRealCard(result,barcode,photo,destination,thumb,restart,uploaded){
   const stock=destination==="stock";
   const modelCert=String(result.cert||"");
   const kind=result.kind,raw=kind==="raw",company=kind.toUpperCase();
@@ -117,8 +129,8 @@ function confirmRealCard(result,barcode,photo,destination,thumb){
   const controls=fields.map(([key,en,hk,value])=>'<label>'+dual(en,hk)+'<input class="field" required maxlength="180" id="draft-'+key+'" value="'+esc(String(value||""))+'"></label>').join("");
   const inventoryFields=stock?'<label>'+dual("Display slot","櫃位")+'<input required maxlength="24" class="field" id="draft-slot"></label><label>'+dual("Shop price (HK$)","店舖售價（港元）")+'<input required type="number" min="0.01" max="99999999" step="0.01" class="field" id="draft-price"></label>':"";
   const conflict=mismatch?'<p class="err">'+dual("Barcode and printed cert differ. Verify both against the photo.","條碼與標籤辨識結果不同，請核對照片。")+' '+esc(barcode)+' / '+esc(modelCert)+'</p>':"";
-  modal((raw?dual("Confirm raw card","確認裸卡資料"):dual("Confirm "+company+" slab","確認 "+company+" 鑑定卡")),'<details><summary>'+dual("View photo","查看原相")+'</summary><img style="width:100%" src="'+photo+'"></details>'+conflict+'<form id="scan-draft">'+controls+extra+inventoryFields+'<div class="actions"><button type="button" class="btn" id="retake">'+dual("Retake","重拍")+'</button><button class="btn primary">'+(stock?dual("Confirm inventory entry","確認入庫"):dual("Add and scan next","確認加入，掃下一張"))+'</button></div></form>',"scanDraft");
-  $("#retake").onclick=()=>startRealScan(destination);
+  modal((raw?dual("Confirm raw card","確認裸卡資料"):dual("Confirm "+company+" slab","確認 "+company+" 鑑定卡")),'<details><summary>'+dual("View photo","查看原相")+'</summary><img style="width:100%" src="'+photo+'"></details>'+conflict+'<form id="scan-draft">'+controls+extra+inventoryFields+'<div class="actions"><button type="button" class="btn" id="retake">'+(uploaded?dual("Choose another photo","另選圖片"):dual("Retake","重拍"))+'</button><button class="btn primary">'+(stock?dual("Confirm inventory entry","確認入庫"):uploaded?dual("Add and choose next","加入並選下一張"):dual("Add and scan next","確認加入，掃下一張"))+'</button></div></form>',"scanDraft");
+  $("#retake").onclick=restart;
   $("#scan-draft").onsubmit=e=>{
     e.preventDefault();
     const card={source:"scan",kind,reference:null,cert:""};
@@ -146,6 +158,6 @@ function confirmRealCard(result,barcode,photo,destination,thumb){
     if(cards.some(c=>entryKey(c)===entryKey(card)))return error(dual("This certificate is already on the list.","這張證書已在清單中。"));
     try{saveIntake([...cards,card],true)}catch{return error(dual("Storage is full. Could not add this card.","儲存空間不足，未能加入此卡。"))}
     intakeNotice=dual("Added ","已加入 ")+card.name+(card.cert?" · "+card.cert:"");
-    closeModal();render();startRealScan();
+    closeModal();render();restart();
   };
 }
