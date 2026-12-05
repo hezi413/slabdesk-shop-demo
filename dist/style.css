@@ -91,3 +91,14 @@ html[lang=en] .feature h2 {font-size:clamp(27px,3vw,46px);letter-spacing:-.055em
   .metric:first-child .metric-icon {display:none}
   .metric:first-child .num {font-size:clamp(16px,4.5vw,21px)}
 }
+
+.scan-view{position:relative;overflow:hidden;height:min(42vh,380px);border-radius:14px;background:#102a20}
+.scan-view video,.scan-view .scan-still{display:block;width:100%;height:100%;object-fit:contain}
+.scan-view video{opacity:0}.scan-view.ready video{opacity:1}
+.scan-view video::-webkit-media-controls,.scan-view video::-webkit-media-controls-start-playback-button{display:none!important}
+.scan-warm{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;gap:17px;background:radial-gradient(ellipse at 50% 38%,#294a39,#13291e 76%);color:#d9e5dc;font-size:14px}
+.scan-view.ready .scan-warm{display:none}
+.scan-warm i{position:relative;width:56px;height:76px;border:1px solid #829f89;border-radius:6px;box-shadow:0 0 0 7px #ffffff06}
+.scan-warm i:after{content:"";position:absolute;left:6px;right:6px;top:10px;border-top:2px solid #c1d8c3;animation:scan-light 1.8s ease-in-out infinite alternate}
+@keyframes scan-light{to{transform:translateY(52px)}}
+@media(prefers-reduced-motion:reduce){.scan-warm i:after{animation:none}}

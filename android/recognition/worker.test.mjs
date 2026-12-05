@@ -28,3 +28,18 @@ for(const kind of ["raw","cgc","psa","unsupported"]){
   if(result.ok)assert.deepEqual(await result.json(),{...card,kind,designation:kind==="cgc"?"Pristine":"",cert:kind==="raw"?"":card.cert,grade:kind==="raw"?"":card.grade});
  });
 }
+test("shop website and Android can preflight and still need a valid shop token", async()=>{
+ const {serveRecognition}=await import("./worker.mjs");
+ for(const origin of ["https://slabpilot.invalid","https://slabdesk-shop-demo.docileplume8.chatgpt.site","http://localhost:8000"]){
+  const url="https://shop.test/v1/cards/recognize";
+  const preflight=await serveRecognition(new Request(url,{method:"OPTIONS",headers:{Origin:origin}}),env);
+  assert.equal(preflight.status,204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"),origin);
+  assert.equal(preflight.headers.get("Vary"),"Origin");
+  const denied=await serveRecognition(new Request(url,{method:"POST",headers:{Origin:origin}}),env);
+  assert.equal(denied.status,401);
+ }
+ const other=await serveRecognition(new Request("https://shop.test/v1/cards/recognize",{method:"OPTIONS",headers:{Origin:"https://other.test"}}),env);
+ assert.equal(other.status,403);
+ assert.equal(other.headers.get("Access-Control-Allow-Origin"),null);
+});

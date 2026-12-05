@@ -47,4 +47,18 @@ export async function recognize(request,env,call=fetch){
     return reply(200,card);
   }catch{return reply(502,{error:"recognition"})}
 }
-export default {fetch:(request,env)=>recognize(request,env)};
+const browserOrigins=new Set([
+  origin,
+  "https://slabdesk-shop-demo.docileplume8.chatgpt.site",
+  "http://localhost:8000",
+  "http://127.0.0.1:8000"
+]);
+export async function serveRecognition(request,env,call=fetch){
+  const caller=request.headers.get("Origin");
+  if(caller&&!browserOrigins.has(caller))return new Response(null,{status:403,headers:{"Cache-Control":"no-store","Vary":"Origin"}});
+  const response=await recognize(request,env,call);
+  response.headers.set("Vary","Origin");
+  if(caller)response.headers.set("Access-Control-Allow-Origin",caller);
+  return response;
+}
+export default {fetch:(request,env)=>serveRecognition(request,env)};
