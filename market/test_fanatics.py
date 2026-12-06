@@ -83,7 +83,17 @@ class AutoHistory(unittest.TestCase):
         r['title']=r['title'].replace('Near Mint','Lightly Played')
         self.assertEqual(normalize_sale(r,spec)['status'],'excluded')
 
-    def test_paging_continues_until_two_comparable_dates_no_time_cutoff(self):
+    def test_first_match_finishes_without_comparison_then_refresh_can_compare(self):
+        self.run_page([record()],total=51)
+        watch=self.market.snapshot()['watches'][0]
+        self.assertEqual(watch['history']['status'],'ready')
+        self.assertEqual(watch['history']['cursor'],0)
+        self.assertIsNone(watch['summary']['previous'])
+        self.allow_next();self.market.queue_history(self.ident,True)
+        self.run_page([record()],total=51)
+        self.assertEqual(self.market.snapshot()['watches'][0]['history']['cursor'],1)
+
+    def test_paging_continues_until_first_matching_sale_no_time_cutoff(self):
         self.run_page([record(grade=10)],total=51)
         w=self.market.snapshot()['watches'][0];self.assertEqual(w['history']['cursor'],1)
         self.assertEqual(w['history']['status'],'pending');self.assertIsNone(w['summary']['current'])

@@ -132,10 +132,12 @@ export class Shop {
    const text=await res.text();if(text.length>8000000||/captcha|pardon our interruption|verify you are|too many requests|access denied/i.test(text))throw Error('数据源验证、限流或响应异常');
    const payload=parse(text),meta=payload.page,items=payload._embedded?.SalesRecords||[];
    if(!meta||meta.number!==page||!Number.isInteger(meta.totalElements)||!Number.isInteger(meta.totalPages)||!Array.isArray(items)||items.length>50||!items.length&&meta.totalElements>page*50)throw Error('历史接口结构异常');
+   const hadReference=this.rows(w.id).some(r=>r.source==='fanatics-history'&&r.status==='included');
    let invalid=0;for(const item of items){try{const row=normalize(item,spec);const old=this.all('SELECT data FROM sales WHERE watch=? AND item=? AND sold=?',w.id,row.item_id,row.sold_at)[0];if(old&&parse(old.data).reason==='店主人工核对')continue;this.sql.exec('INSERT OR REPLACE INTO sales VALUES(?,?,?,?)',w.id,row.item_id,row.sold_at,JSON.stringify(row));}catch{invalid++;}}
    if(items.length&&invalid===items.length)throw Error('历史记录全部无效');
-   const summary=summarize(this.rows(w.id).filter(r=>r.source==='fanatics-history')),more=page+1<meta.totalPages&&summary.previous==null;
-   const message=`云端已读取第 ${page+1} 页 ${items.length} 笔；`+(more?'继续查询更早成交，等待请求间隔。':summary.current!=null?'已取得同款已付款成交。':'本数据源未找到符合版本、语言、评级／卡况及付款要求的成交。');
+   const summary=summarize(this.rows(w.id).filter(r=>r.source==='fanatics-history'));
+   const more=page+1<meta.totalPages&&(hadReference?summary.previous==null:summary.current==null);
+   const message=`云端已读取第 ${page+1} 页 ${items.length} 笔；`+(more?(summary.current==null?'本頁未找到相符的已付款成交，會繼續查看下一頁。':'已取得最近成交，正在查詢上一個可比成交日。'):summary.current!=null?'已取得同款已付款成交。':'本数据源未找到符合版本、语言、评级／卡况及付款要求的成交。');
    this.sql.exec('UPDATE watches SET last_success=?,next_run=?,cursor=?,read_count=?,total=?,status=?,message=? WHERE id=?',Date.now(),more?Date.now()+180000:nextDay(Date.now()),more?page+1:0,(page===0?0:w.read_count)+items.length,meta.totalElements,more?'pending':'ready',message,w.id);
    this.sql.exec("UPDATE jobs SET finished=?,status='success',message=? WHERE id=?",Date.now(),message,job);
   }catch(e){const message=String(e.message).slice(0,350);if(/HTTP (401|403|429)|重新導向|验证|限流|异常|全部无效|JSON/i.test(message))this.set('guard',{...this.guard(),paused:true,reason:message});this.sql.exec("UPDATE watches SET status='error',message=? WHERE id=?",message,w.id);this.sql.exec("UPDATE jobs SET finished=?,status='error',message=? WHERE id=?",Date.now(),message,job);

@@ -32,6 +32,22 @@ test('mobile entry creates a real history job, no date cutoff, daily schedule su
  const restored=new Shop(context(db),{});await restored.ready;assert.equal(restored.snapshot().watches[0].summary.current,100);
  const before=s.snapshot().jobs.length;await s.alarm();assert.equal(s.snapshot().jobs.length,before);
 });
+test('first look skips unmatched pages and stops on the first page with a paid match',async()=>{
+ const s=new Shop(context(),{});await save(s,[change(item())]);
+ const original=globalThis.fetch,pages=[];
+ globalThis.fetch=async url=>{
+  const number=Number(new URL(url).searchParams.get('page'));pages.push(number);
+  const row=number===0?{...sold(),paymentStatus:'Unpaid'}:sold();
+  return Response.json({_embedded:{SalesRecords:[row]},page:{number,totalElements:101,totalPages:3}});
+ };
+ try{
+  await s.alarm();assert.equal(s.snapshot().watches[0].history.cursor,1);
+  s.set('guard',{...s.guard(),last_request:0});s.sql.exec('UPDATE watches SET next_run=0');
+  await s.alarm();const w=s.snapshot().watches[0];assert.equal(w.summary.latest.amount,100);
+  assert.equal(w.summary.previous,null);assert.equal(w.history.status,'ready');
+  await s.alarm();assert.deepEqual(pages,[0,1]);
+ }finally{globalThis.fetch=original}
+});
 test('paid state, exact grades, raw conditions, language and price bases remain separate',async()=>{
  const spec=await identity(item());assert.equal(normalize(sold(),spec).status,'included');
  for(const bad of [{...sold(),paymentStatus:'Unpaid'},{...sold(),grade:10},{...sold(),title:sold().title.replace('1999','2000')},{...sold(),title:sold().title+' Portuguese'}])assert.notEqual(normalize(bad,spec).status,'included');

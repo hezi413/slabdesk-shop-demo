@@ -491,6 +491,9 @@ class Market:
                 except (ValueError,TypeError,KeyError,OverflowError):invalid+=1
             if items and not rows:raise ValueError('历史成交记录全部无效；已停止，需检查接口结构')
             with self.lock,self.db() as db:
+                had_reference=db.execute("""SELECT 1 FROM sales WHERE watch=?
+                    AND json_extract(data,'$.source')='fanatics-history'
+                    AND json_extract(data,'$.status')='included' LIMIT 1""",(ident,)).fetchone() is not None
                 for row in rows:
                     old=db.execute('SELECT data FROM sales WHERE watch=? AND item=? AND sold=?',(ident,row['item_id'],row['sold_at'])).fetchone()
                     if old and json.loads(old[0]).get('reason')=='店主人工核对':continue
@@ -508,13 +511,13 @@ class Market:
                     row['legacy_reference_only']=True
                     row['status'],row['reason']=classify(row,task['spec'])
                     db.execute('UPDATE sales SET data=? WHERE watch=? AND item=? AND sold=?',(json.dumps(row,ensure_ascii=False),ident,legacy['item'],legacy['sold']))
-                # Stop when two comparable dates have been found in this newest-first search.
                 saved=[json.loads(r[0]) for r in db.execute('SELECT data FROM sales WHERE watch=?',(ident,))]
                 automatic=[r for r in saved if r['source']=='fanatics-history' and r['status']=='included']
                 dates={r['sold_at'][:10] for r in automatic}
-                more=meta['more'] and summarize(automatic)['previous'] is None
+                summary=summarize(automatic)
+                more=meta['more'] and summary['previous' if had_reference else 'current'] is None
                 count=task['read_count']+len(items)
-                message=f"官方历史查询：本页 {len(items)} 笔，新增 {added} 笔，无效 {invalid} 笔；已有 {len(dates)} 个可用成交日。"+('继续向前查询，等待采集间隔。' if more else '已保存；无时间窗口限制。' if dates else '已查完本次结果，未找到符合版本、语言、评级／卡况及已付款要求的成交。')
+                message=f"官方历史查询：本页 {len(items)} 笔，新增 {added} 笔，无效 {invalid} 笔；已有 {len(dates)} 个可用成交日。"+(('已取得最近成交，正在查詢上一個可比成交日。' if dates else '本頁未找到相符的已付款成交，會繼續查看下一頁。') if more else '已保存；无时间窗口限制。' if dates else '已查完本次结果，未找到符合版本、语言、评级／卡况及已付款要求的成交。')
                 db.execute("UPDATE history_tasks SET last_success=?,next_run=?,cursor=?,status=?,message=?,total=?,read_count=? WHERE watch=?",
                            (time.time(),time.time()+180 if more else next_shop_day(time.time()),task['page']+1 if more else 0,'pending' if more else 'ready',message,meta['total'],count,ident))
             ok=True
