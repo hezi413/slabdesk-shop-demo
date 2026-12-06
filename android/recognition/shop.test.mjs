@@ -48,6 +48,25 @@ test('first look skips unmatched pages and stops on the first page with a paid m
   await s.alarm();assert.deepEqual(pages,[0,1]);
  }finally{globalThis.fetch=original}
 });
+test('refresh scans past newer pending sales even with two cached sale dates',async()=>{
+ const shop=new Shop(context(),{});await save(shop,[change(item())]);
+ const original=globalThis.fetch;
+ const run=async(number,rows,totalPages)=>{
+  shop.set('guard',{...shop.guard(),last_request:0});shop.sql.exec('UPDATE watches SET next_run=0');
+  globalThis.fetch=async url=>{
+   assert.equal(Number(new URL(url).searchParams.get('page')),number);
+   return Response.json({_embedded:{SalesRecords:rows},page:{number,totalElements:totalPages===1?rows.length:51,totalPages}});
+  };
+  await shop.alarm();return shop.snapshot().watches[0];
+ };
+ try{
+  await run(0,[sold(),sold('WEEKLY1234568','50','2025-12-01T12:00:00.000 PST')],1);
+  const pending={...sold('WEEKLY1234569','999','2026-05-01T12:00:00.000 PST'),paymentStatus:'Unpaid'};
+  let w=await run(0,[pending],2);assert.equal(w.history.cursor,1);assert.equal(w.summary.latest.amount,100);
+  w=await run(1,[sold('WEEKLY1234570','178','2026-04-01T12:00:00.000 PST')],2);
+  assert.equal(w.summary.latest.amount,178);assert.equal(w.pending_latest.amount,999);assert.equal(w.history.status,'ready');
+ }finally{globalThis.fetch=original}
+});
 test('paid state, exact grades, raw conditions, language and price bases remain separate',async()=>{
  const spec=await identity(item());assert.equal(normalize(sold(),spec).status,'included');
  for(const bad of [{...sold(),paymentStatus:'Unpaid'},{...sold(),grade:10},{...sold(),title:sold().title.replace('1999','2000')},{...sold(),title:sold().title+' Portuguese'}])assert.notEqual(normalize(bad,spec).status,'included');

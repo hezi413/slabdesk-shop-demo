@@ -205,7 +205,7 @@ def summarize(rows, now=None, threshold=5, series_key=None):
     if series_key is None:
         series=[summarize(group,now,threshold,key) for key,group in groups.items()]
         result=max(series,key=lambda s:(s['current_date'] or '',s["currency"]=="USD")) if series else summarize([],now,threshold,("USD","item_price"))
-        return {**result,"series":[{k:v for k,v in s.items() if k not in ("latest","series")} for s in series]}
+        return {**result,"latest":max(eligible,key=lambda r:r["sold_at"],default=None),"series":[{k:v for k,v in s.items() if k not in ("latest","series")} for s in series]}
     eligible=[r for r in eligible if (r["currency"],r.get("price_basis","item_price"))==series_key]
     by_date={}
     for r in eligible:by_date.setdefault(r['sold_at'][:10],[]).append(r)

@@ -59,5 +59,11 @@ const vm=require('node:vm');
   context.language='zh-HK';const hk=rows();
   assert.match(hk[1],/議價成交金額未公開/);assert.match(hk[2],/成交記錄未確認卡牌語言/);
   assert.doesNotMatch(hk[2],/議價/);assert.match(hk[3],/成交記錄未確認已付款/);
+  extraWatches[0]={...extraWatches[0],
+    pending_latest:{sold_at:'2026-06-02T15:00:00Z',amount:999,reason:'议价金额未公开'},
+    summary:{...summary,current:150,current_date:'2026-06-01',latest:{sold_at:'2026-06-01T19:00:00Z',amount:178,currency:'HKD'}}};
+  await interval();const fallback=rows()[1];
+  assert.match(fallback,/HK\$178/);assert.match(fallback,/最近可用成交 · 2026-06-01/);
+  assert.match(fallback,/較新記錄：議價成交金額未公開/);assert.doesNotMatch(fallback,/999/);
   console.log('UI: old sale prices, 100% rise, shop-price gap, daily idempotency, review acknowledgment, and HKD repricing passed.');
 })().catch(error=>{console.error(error);process.exitCode=1});

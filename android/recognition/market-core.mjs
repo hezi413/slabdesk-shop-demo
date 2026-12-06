@@ -121,5 +121,6 @@ export function summarize(rows,now=Date.now()){
    reference_key:currentRows.map(r=>r.id+':'+r.amount+':'+currency+':'+basis).sort().join('|'),latest:[...rows].sort((a,b)=>b.sold_at.localeCompare(a.sold_at))[0],current_sources:currentRows.map(r=>Object.fromEntries(['url','source','venue','payment_status','provenance_note','certificate','checked_on','evidence_url'].map(k=>[k,r[k]])))};
  });
  series.sort((a,b)=>b.current_date.localeCompare(a.current_date)||Number(b.currency==='USD')-Number(a.currency==='USD'));
- return {...(series[0]||{current:null,previous:null,current_count:0,previous_count:0,current_date:null,previous_date:null,change:null,alert:false,currency:'USD',status:'no_price',reference_key:'',current_sources:[],latest:null}),series:series.map(({latest,...r})=>r)};
+ const latest=series.reduce((sale,s)=>!sale||s.latest.sold_at>sale.sold_at?s.latest:sale,null);
+ return {...(series[0]||{current:null,previous:null,current_count:0,previous_count:0,current_date:null,previous_date:null,change:null,alert:false,currency:'USD',status:'no_price',reference_key:'',current_sources:[],latest:null}),latest,series:series.map(({latest,...r})=>r)};
 }

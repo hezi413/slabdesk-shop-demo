@@ -105,10 +105,16 @@ const SlabMarket = (() => {
     const reason=String(row.reason||'').trim(),labels=reviewReasons.get(reason);
     return labels?text(...labels):reason||text('來源未提供待核實原因','No review reason provided');
   }
+  function earlierSale(w){
+    const latest=w?.summary.latest;
+    if(!latest||!(Date.parse(w.pending_latest?.sold_at)>Date.parse(latest.sold_at)))return '';
+    return '<b>'+usd(latest.amount,latest.currency)+'</b><div class="meta">'+text('最近可用成交','Latest eligible sale')+' · '+h(date(latest.sold_at))+(latest.url?' · <a target="_blank" rel="noopener noreferrer" href="'+h(latest.url)+'">'+h(latest.venue||text('成交原頁','Sale record'))+'</a>':'')+'</div>'+
+      '<div class="meta">'+text('較新記錄：','Newer record: ')+h(reviewReason(w.pending_latest))+'</div>';
+  }
   function priceCell(c){
     const w=watchFor(c),s=w?.summary;
     const markup=(s?.current!=null?'<b>'+usd(s.current,s.currency)+'</b><div class="meta">'+date(s.current_date)+' · '+s.age_days+text(' 天前',' days ago')+' · '+s.current_count+text(' 筆',' sales')+'</div>'+referenceSource(s):'<span class="sub">'+(w?.pending_latest?h(reviewReason(w.pending_latest)):text('尚未取得參考價','No reference yet'))+'</span>'+(w?.pending_latest?'<div class="meta">'+date(w.pending_latest.sold_at)+' · '+text('頁面標價（非成交價） ','Listing amount (not sale price) ')+usd(w.pending_latest.amount,w.pending_latest.currency)+'</div>':''));
-    return markup+historyStatus(w);
+    return (earlierSale(w)||markup)+historyStatus(w);
   }
   function moveCell(c){
     const s=watchFor(c)?.summary;
@@ -131,7 +137,7 @@ const SlabMarket = (() => {
     const watches=snapshot.watches;
     const w=watches.find(x=>x.id===selected)||watches[0];if(w)selected=w.id;
     return '<div data-literal class="market-view"><div class="heading"><div><h1>'+text('庫存最新行情','Latest inventory prices')+'</h1><p class="sub">'+text('看最近成交、發現漲跌、核對店價','Latest sales, market moves and shop pricing')+'</p></div></div>'+dashboard()+
-      '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr>'+[text('卡款 / 版本','Card / variant'),text('卡況 / 評級','Condition / grade'),text('最新成交參考','Latest reference'),text('較上次成交','vs prior sale date'),text('成交日期','Sale date'),text('下次檢查','Next check'),text('採集狀態','Collector status')].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+watches.map(x=>'<tr class="market-watch '+(x.id===selected?'selected':'')+'" data-watch="'+x.id+'" tabindex="0"><td><b>'+h(x.spec.name)+'</b><div class="meta">'+h(x.spec.edition)+'</div></td><td>'+h(groupName(x.spec.group))+'</td><td>'+usd(x.summary.current,x.summary.currency)+referenceSource(x.summary)+(x.summary.current==null&&x.pending_latest?'<div class="meta">'+h(reviewReason(x.pending_latest))+'</div>':'')+'</td><td class="'+(x.summary.change>0?'pos':'neg')+'">'+percent(x.summary.change)+'</td><td>'+date(x.summary.current_date)+(x.summary.age_days!=null?'<div class="meta">'+x.summary.age_days+text(' 天前',' days ago')+'</div>':'')+'</td><td>'+h(snapshot.settings.daily?time(x.next_run):text('已暫停','Paused'))+'</td><td>'+collectionStatus(x)+'</td></tr>').join('')+'</tbody></table></div></section>'+(w?detail(w):'')+'<details class="panel"><summary>'+text('採集紀錄','Collection log')+'</summary>'+snapshot.jobs.map(j=>'<p>'+h(time(j.started))+' · '+h(j.status)+' · '+h(j.message)+'</p>').join('')+'</details></div>';
+      '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr>'+[text('卡款 / 版本','Card / variant'),text('卡況 / 評級','Condition / grade'),text('最新成交參考','Latest reference'),text('較上次成交','vs prior sale date'),text('成交日期','Sale date'),text('下次檢查','Next check'),text('採集狀態','Collector status')].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+watches.map(x=>'<tr class="market-watch '+(x.id===selected?'selected':'')+'" data-watch="'+x.id+'" tabindex="0"><td><b>'+h(x.spec.name)+'</b><div class="meta">'+h(x.spec.edition)+'</div></td><td>'+h(groupName(x.spec.group))+'</td><td>'+(earlierSale(x)||usd(x.summary.current,x.summary.currency)+referenceSource(x.summary))+(x.summary.current==null&&x.pending_latest?'<div class="meta">'+h(reviewReason(x.pending_latest))+'</div>':'')+'</td><td class="'+(x.summary.change>0?'pos':'neg')+'">'+percent(x.summary.change)+'</td><td>'+date(x.summary.current_date)+(x.summary.age_days!=null?'<div class="meta">'+x.summary.age_days+text(' 天前',' days ago')+'</div>':'')+'</td><td>'+h(snapshot.settings.daily?time(x.next_run):text('已暫停','Paused'))+'</td><td>'+collectionStatus(x)+'</td></tr>').join('')+'</tbody></table></div></section>'+(w?detail(w):'')+'<details class="panel"><summary>'+text('採集紀錄','Collection log')+'</summary>'+snapshot.jobs.map(j=>'<p>'+h(time(j.started))+' · '+h(j.status)+' · '+h(j.message)+'</p>').join('')+'</details></div>';
   }
   function detail(w){
     const s=w.summary,cfg=snapshot.settings;

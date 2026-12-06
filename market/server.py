@@ -515,9 +515,11 @@ class Market:
                 automatic=[r for r in saved if r['source']=='fanatics-history' and r['status']=='included']
                 dates={r['sold_at'][:10] for r in automatic}
                 summary=summarize(automatic)
-                more=meta['more'] and summary['previous' if had_reference else 'current'] is None
+                oldest_seen=min((r['sold_at'] for r in rows),default=None)
+                reached_latest=summary['latest'] and oldest_seen and oldest_seen<=summary['latest']['sold_at']
+                more=meta['more'] and (not reached_latest or (had_reference and summary['previous'] is None))
                 count=task['read_count']+len(items)
-                message=f"官方历史查询：本页 {len(items)} 笔，新增 {added} 笔，无效 {invalid} 笔；已有 {len(dates)} 个可用成交日。"+(('已取得最近成交，正在查詢上一個可比成交日。' if dates else '本頁未找到相符的已付款成交，會繼續查看下一頁。') if more else '已保存；无时间窗口限制。' if dates else '已查完本次结果，未找到符合版本、语言、评级／卡况及已付款要求的成交。')
+                message=f"官方历史查询：本页 {len(items)} 笔，新增 {added} 笔，无效 {invalid} 笔；已有 {len(dates)} 个可用成交日。"+(('已取得最近成交，正在查詢上一個可比成交日。' if reached_latest else '本頁未找到相符的已付款成交，會繼續查看下一頁。') if more else '已保存；无时间窗口限制。' if dates else '已查完本次结果，未找到符合版本、语言、评级／卡况及已付款要求的成交。')
                 db.execute("UPDATE history_tasks SET last_success=?,next_run=?,cursor=?,status=?,message=?,total=?,read_count=? WHERE watch=?",
                            (time.time(),time.time()+180 if more else next_shop_day(time.time()),task['page']+1 if more else 0,'pending' if more else 'ready',message,meta['total'],count,ident))
             ok=True

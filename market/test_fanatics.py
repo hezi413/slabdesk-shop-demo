@@ -102,6 +102,22 @@ class AutoHistory(unittest.TestCase):
         self.run_page([record(),record(ident='WEEKLY1234568',date='2024-01-01T20:00:00.000 PST')],number=1,total=51)
         self.assertEqual(self.market.snapshot()['watches'][0]['history']['status'],'ready')
 
+    def test_cached_prices_do_not_hide_a_newer_match_on_the_next_page(self):
+        self.run_page([record(price='100'),record(ident='WEEKLY1234568',date='2025-12-01T20:00:00.000 PST')])
+        self.allow_next();self.market.queue_history(self.ident,True)
+        pending={**record(ident='WEEKLY1234569',date='2026-05-01T12:00:00.000 PST'),'paymentStatus':'Unpaid'}
+        self.run_page([pending],total=51)
+        w=self.market.snapshot()['watches'][0]
+        self.assertEqual(w['history']['cursor'],1)
+        self.assertEqual(w['summary']['latest']['amount'],100)
+        self.allow_next()
+        with self.market.db() as db:db.execute('UPDATE history_tasks SET next_run=0')
+        self.run_page([record(ident='WEEKLY1234570',price='178',date='2026-04-01T12:00:00.000 PST')],number=1,total=51)
+        w=self.market.snapshot()['watches'][0]
+        self.assertEqual(w['summary']['latest']['amount'],178)
+        self.assertGreater(w['pending_latest']['sold_at'],w['summary']['latest']['sold_at'])
+        self.assertEqual(w['history']['status'],'ready')
+
     def test_daily_updates_replace_paid_status_and_never_duplicate_or_use_manual_seeds(self):
         self.run_page([record()]);self.allow_next();self.market.queue_history(self.ident,True)
         self.run_page([{**record(),'paymentStatus':'Unpaid'}])
