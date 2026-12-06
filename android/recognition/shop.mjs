@@ -1,3 +1,4 @@
+import {languages} from './languages.mjs';
 import {identity,normalize,historyUrl,summarize,classify,languageMismatch,inferGroup,nextDay,shopStart} from './market-core.mjs';
 const response=(status,data)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 const parse=value=>JSON.parse(value);
@@ -43,6 +44,17 @@ export class Shop {
      }
     }
     this.set('language_rules_v1',true);
+   }
+   if(!this.get('identity_messages_v2',false)){
+    for(const watch of this.all('SELECT id,spec FROM watches')){
+     const spec=parse(watch.spec);
+     if(!spec.identity_error)continue;
+     const issues=languages.identityIssues(spec);
+     if(issues.length)spec.identity_error=issues.map(i=>i.hk).join('；');
+     else delete spec.identity_error;
+     this.sql.exec("UPDATE watches SET spec=?,message=CASE WHEN status='identity' THEN ? ELSE message END WHERE id=?",JSON.stringify(spec),spec.identity_error||'',watch.id);
+    }
+    this.set('identity_messages_v2',true);
    }
    if(this.all("SELECT id FROM jobs WHERE status='running'").length){this.set('guard',{...this.get('guard',{}),paused:true,reason:'云端任务中断，需人工检查后恢复'});this.sql.exec("UPDATE jobs SET status='error',finished=?,message='任务中断，已保护性暂停' WHERE status='running'",Date.now());}
   });

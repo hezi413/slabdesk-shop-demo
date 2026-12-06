@@ -15,6 +15,13 @@ def raw(ident="raw-1"):
     return dict(id=ident,name="Pikachu Grey Felt Hat",no="085",edition="SV Black Star Promos Grey Felt Hat English",kind="raw",condition="NM",grade="NM")
 
 class Matching(unittest.TestCase):
+    def test_specific_identity_fields(self):
+        from market.server import inventory_spec
+        card=dict(id='cgc-123',name='Pikachu',no='79/110',edition='EX Holon Phantoms',kind='cgc',grade='CGC 10',designation='pristine')
+        self.assertEqual(inventory_spec(card)['identity_error'],'卡面語言未確認，請選擇語言')
+        self.assertEqual(inventory_spec({**card,'edition':'English','no':'','designation':''})['identity_error'],'缺少卡號；缺少系列／版本；缺少 CGC 盒標等級')
+        self.assertNotIn('identity_error',inventory_spec({**card,'edition':'EX Holon Phantoms German'}))
+
     def test_base_set_catalog_accepts_seller_number_and_edition_variants(self):
         for card in CARDS[1:]:
             for title in [f"1999 Pokemon Base Set {card['en']} #{int(card['number'])} 1st Ed. English PSA-10",

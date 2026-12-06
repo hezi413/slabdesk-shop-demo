@@ -17,7 +17,7 @@ import urllib.request
 from urllib.parse import urlsplit, urlencode
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from market.core import CARDS, GROUPS, UTC, SoldHTML, normalize, search_url, summarize, iso, classify, infer_group, diagnostics, identity_match, language_compatible
-from market.languages import language, strip_language
+from market.languages import detected, language, strip_language
 from market.fanatics import search_url as history_url, read_page as history_page, normalize_sale, query_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +45,27 @@ def fetch(url, headers=None):
     except (OSError, urllib.error.URLError):
         raise ValueError("数据源连接失败或超时，保留上次成交记录。") from None
 
+def identity_issues(english, number, edition, printed_name=""):
+    issues=[]
+    if not english.strip():
+        issues.append("英文卡名未能辨識，請填寫英文卡名" if printed_name.strip() else "缺少英文卡名")
+    if not number.strip():issues.append("缺少卡號")
+    if not strip_language(edition):issues.append("缺少系列／版本")
+    if not language(edition):
+        marks=detected(edition)
+        if len(marks)>1:issues.append("有多個語言標記，請選擇卡面語言")
+        elif "Chinese" in marks:issues.append("請確認卡牌是繁體中文還是簡體中文")
+        else:issues.append("卡面語言未確認，請選擇語言")
+    return issues
+
+def update_identity_error(spec,name,kind,group,label):
+    issues=identity_issues(spec.get('en'),spec['number'],spec['edition'],name)
+    if group not in GROUPS:issues.append("裸卡卡況未確認，請核對庫存資料" if kind=="raw" else "評級分數或評級公司無效，請核對庫存資料")
+    if kind=="cgc" and label not in ("pristine","gem-mint","legacy-perfect","legacy-gem-mint"):
+        issues.append("CGC 盒標等級無法識別，請重新選擇" if label else "缺少 CGC 盒標等級")
+    if issues:spec["identity_error"]="；".join(issues)
+    else:spec.pop("identity_error",None)
+
 def inventory_spec(item):
     ident=str(item.get("id", ""))[:180]
     if not ident:
@@ -71,8 +92,6 @@ def inventory_spec(item):
         elif normalized_number:tokens.append(r"(?<!\d)"+re.escape(normalized_number.lower())+r"(?!\d)")
         tokens += [r"\b"+re.escape(w)+r"\b" for w in words if w not in ("english", "eng", "pokemon", "pok", "mon", "holo")]
         spec=dict(name=name, en=english, number=number, edition=edition, query=" ".join(filter(None,[english,number,edition])), tokens=tokens)
-        if not english or not number or not strip_language(edition):spec["identity_error"]="請核對卡名、卡號及版本"
-        if not language(edition):spec["identity_error"]="請確認卡面語言"
         if english and re.search(r'\bbase set\b',edition,re.I) and re.search(r'\b(?:1st|first)[ -]*edition\b',edition,re.I) and re.search(r'\benglish\b',edition,re.I) and re.fullmatch(r'\d+(?:/102)?',number):
             spec['catalog_id']='base1-'+english.lower().replace(' ','-')+'-1st-en'
             spec['query']=english+' base set 1st edition'
@@ -82,9 +101,7 @@ def inventory_spec(item):
     else: group=grade.replace(" ", "-")
     label=str(item.get("designation", "")).strip().lower() if kind=="cgc" else ""
     label={"gem mint":"gem-mint", "perfect":"legacy-perfect", "pristine":"pristine", "gem-mint":"gem-mint"}.get(label,label)
-    if kind=="cgc" and label not in ("pristine","gem-mint","legacy-perfect","legacy-gem-mint"):
-        spec["identity_error"]="请核对 CGC 盒标为 Pristine、Gem Mint 或旧标签体系，再启用跟踪。"
-    if group not in GROUPS: spec["identity_error"]="当前不支持此评级或卡况，请核对库存资料。"
+    update_identity_error(spec,name,kind,group,label)
     # Queries contain no certificate, inventory id or shop price.
     spec["group"]=group; spec["label"]=label
     if not group.startswith("raw-"):spec["query"]+=" "+group.replace("-"," ")+(" "+label.replace("-"," ") if label else "")
@@ -156,6 +173,11 @@ class Market:
                         if field in rebuilt:spec[field]=rebuilt[field]
                         else:spec.pop(field,None)
                     db.execute('UPDATE watches SET spec=? WHERE id=?',(json.dumps(spec,ensure_ascii=False),watch['id']))
+                group=spec.get('group','')
+                update_identity_error(spec,spec.get('name',''),'raw' if group.startswith('raw-') else group.split('-')[0].lower(),group,spec.get('label',''))
+                db.execute("UPDATE watches SET spec=? WHERE id=?",(json.dumps(spec,ensure_ascii=False),watch['id']))
+                if spec.get('identity_error'):
+                    db.execute("UPDATE history_tasks SET message=? WHERE watch=? AND status='identity'",(spec['identity_error'],watch['id']))
                 for record in db.execute("SELECT item,sold,data FROM sales WHERE watch=?",(watch['id'],)).fetchall():
                     row=json.loads(record['data'])
                     if row.get('reason')=='店主人工核对':continue
@@ -211,18 +233,23 @@ class Market:
         name=str(data.get("english_name", "")).strip()
         number=str(data.get("number", "")).strip()
         edition=str(data.get("edition", "")).strip()
-        if not re.fullmatch(r"[A-Za-z0-9 .'-]{2,120}",name) or not re.fullmatch(r"[A-Za-z0-9/ -]{1,40}",number):
-            raise ValueError("请填写英文卡名和有效卡号")
-        if not 5<len(edition)<=180 or not language(edition):
-            raise ValueError("請確認系列、版本及卡面語言")
+        issues=identity_issues(name,number,edition)
+        if name and not re.fullmatch(r"[A-Za-z0-9 .'-]{2,120}",name):
+            issues.append("英文卡名格式無效，請使用 2 至 120 個英文字母、數字、空格或 . ' -")
+        if number and not re.fullmatch(r"[A-Za-z0-9/ -]{1,40}",number):
+            issues.append("卡號格式無效，請核對卡面印刷的編號（例如 79/110）")
+        if edition and not 5<len(edition)<=180:
+            issues.append("系列／版本與語言合計長度須為 6 至 180 個字元")
         with self.lock,self.db() as db:
             if ident in self.busy:raise ValueError("采集中，请完成后再修改匹配资料")
             watch=db.execute("SELECT spec FROM watches WHERE id=?",(ident,)).fetchone()
             if not watch:raise ValueError("任务不存在")
             old=json.loads(watch[0]);group=old["group"]
-            if group not in GROUPS:raise ValueError("请先核对库存评级或卡况")
+            if group not in GROUPS:issues.append("請核對庫存中的裸卡卡況或評級")
             label=str(data.get("label") or "")
-            if group.startswith("CGC-") and label not in ("pristine","gem-mint","legacy-perfect","legacy-gem-mint"):raise ValueError("请确认 CGC 标签体系")
+            if group.startswith("CGC-") and label not in ("pristine","gem-mint","legacy-perfect","legacy-gem-mint"):
+                issues.append("CGC 盒標等級無法識別，請重新選擇" if label else "缺少 CGC 盒標等級")
+            if issues:raise ValueError("；".join(issues))
             spec=inventory_spec(dict(id="manual-identity",name=name,no=number,edition=edition,kind="raw" if group.startswith("raw-") else group.split("-")[0].lower(),grade=group.replace("-"," "),condition=group[4:] if group.startswith("raw-") else "",designation=label))
             if spec.get("identity_error"):raise ValueError(spec["identity_error"])
             spec.update(id=ident,name=old["name"],stock_ids=old["stock_ids"],stock_id=old["stock_id"],identity_override=True)

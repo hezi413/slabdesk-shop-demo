@@ -17,11 +17,9 @@ export async function identity(item){
  const raw=item.kind==='raw';
  spec.group=raw?'raw-'+(item.condition||item.grade):String(item.grade||'').replace(/ /g,'-');
  spec.label=item.kind==='cgc'?({'gem mint':'gem-mint','pristine':'pristine','perfect':'legacy-perfect'}[String(item.designation||'').toLowerCase()]||String(item.designation||'').toLowerCase()):'';
- if(!/^raw-(NM|LP|MP|HP|DMG)$|^(PSA|CGC)-(10|[1-9](?:\.5)?)$/.test(spec.group))spec.identity_error='请核对评级或裸卡卡况';
  spec.language=languages.one(spec.edition);
- if(!spec.en||!spec.number||!languages.strip(spec.edition))spec.identity_error='請核對卡名、卡號及版本';
- if(!spec.language)spec.identity_error='請確認卡面語言';
- if(spec.group.startsWith('CGC-')&&!['pristine','gem-mint','legacy-perfect','legacy-gem-mint'].includes(spec.label))spec.identity_error='请核对 CGC 标签体系';
+ const issues=languages.identityIssues(spec);
+ if(issues.length)spec.identity_error=issues.map(i=>i.hk).join('；');
  if(spec.language==='English'&&/base set/i.test(spec.edition)&&/1st|first|初版/i.test(spec.edition))spec.catalog_id='base1-'+spec.en.toLowerCase().replace(/ /g,'-')+'-1st-en';
  spec.query=spec.query||(spec.catalog_id?spec.en+' base set 1st edition':[spec.en,spec.number,spec.edition].join(' '));
  if(!raw)spec.query+=' '+spec.group.replace('-',' ')+(spec.label?' '+spec.label.replace(/-/g,' '):'');

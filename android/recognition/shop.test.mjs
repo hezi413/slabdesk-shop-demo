@@ -68,3 +68,11 @@ test('Holon Phantoms language is checked against independent sale evidence',asyn
  assert.equal(tc.language,'Traditional Chinese');
  assert.notEqual(tc.id,(await identity({...item(),id:'sc',edition:'Base Set · Simplified Chinese'})).id);
 });
+
+test('reports each missing matching field and leaves valid fields out',async()=>{
+ const example={...item(),id:'cgc-123',name:'Pikachu',no:'79/110',edition:'EX Holon Phantoms',kind:'cgc',grade:'CGC 10',designation:'pristine'};
+ assert.equal((await identity(example)).identity_error,'卡面語言未確認，請選擇語言');
+ assert.equal((await identity({...example,no:'',edition:'English',designation:''})).identity_error,'缺少卡號；缺少系列／版本；缺少 CGC 盒標等級');
+ assert.equal((await identity({...example,edition:'EX Holon Phantoms German'})).identity_error,undefined);
+ assert.match((await identity({...example,edition:'EX Holon Phantoms English German'})).identity_error,/多個語言/);
+});
