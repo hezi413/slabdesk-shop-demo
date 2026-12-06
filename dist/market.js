@@ -88,9 +88,26 @@ const SlabMarket = (() => {
     const button=edit?'<div><button class="textbtn" data-market="identity" data-identity-watch="'+h(w.id)+'">'+text('匹配資料','Matching identity')+'</button></div>':'';
     return h(message)+historyStatus(w,message)+button;
   }
+  const reviewReasons=new Map([
+    ['议价金额未公开',['議價成交金額未公開','Accepted offer amount not disclosed']],
+    ['议价金额未公开，展示标价不参与涨跌计算',['議價成交金額未公開','Accepted offer amount not disclosed']],
+    ['未确认已付款',['成交記錄未確認已付款','Payment not confirmed']],
+    ['历史成交尚未确认已付款，不参与价格计算',['成交記錄未確認已付款','Payment not confirmed']],
+    ['裸卡卡况未确认',['成交記錄未註明裸卡卡況','Raw card condition unconfirmed']],
+    ['成交語言待確認',['成交記錄未確認卡牌語言','Card language unconfirmed in sale record']],
+    ['成交金额或方式待核实',['成交金額或交易方式未核實','Sale amount or format unverified']],
+    ['成交金额未核实；需要拍卖出价证据或人工核对，不能直接使用标价',['成交金額未核實，需核對出價記錄或實際成交金額','Sale amount unverified; check bids or the actual sale amount']],
+    ['换算展示价缺少成交方式证据，不参与参考价计算',['只有換算標價，成交方式未核實','Converted listing price only; sale format unverified']],
+    ['CGC 标签等级需核对',['CGC 標籤等級待核對','CGC label grade unconfirmed']],
+    ['CGC 标签体系未确认',['CGC 標籤類別未確認','CGC label type unconfirmed']]
+  ]);
+  function reviewReason(row){
+    const reason=String(row.reason||'').trim(),labels=reviewReasons.get(reason);
+    return labels?text(...labels):reason||text('來源未提供待核實原因','No review reason provided');
+  }
   function priceCell(c){
     const w=watchFor(c),s=w?.summary;
-    const markup=(s?.current!=null?'<b>'+usd(s.current,s.currency)+'</b><div class="meta">'+date(s.current_date)+' · '+s.age_days+text(' 天前',' days ago')+' · '+s.current_count+text(' 筆',' sales')+'</div>'+referenceSource(s):'<span class="sub">'+text(w?.pending_latest?'成交金額待核實':'尚未取得參考價',w?.pending_latest?'Price pending verification':'No reference yet')+'</span>'+(w?.pending_latest?'<div class="meta">'+date(w.pending_latest.sold_at)+' · '+text('頁面標價（非成交價） ','Listing amount (not sale price) ')+usd(w.pending_latest.amount,w.pending_latest.currency)+'</div>':''));
+    const markup=(s?.current!=null?'<b>'+usd(s.current,s.currency)+'</b><div class="meta">'+date(s.current_date)+' · '+s.age_days+text(' 天前',' days ago')+' · '+s.current_count+text(' 筆',' sales')+'</div>'+referenceSource(s):'<span class="sub">'+(w?.pending_latest?h(reviewReason(w.pending_latest)):text('尚未取得參考價','No reference yet'))+'</span>'+(w?.pending_latest?'<div class="meta">'+date(w.pending_latest.sold_at)+' · '+text('頁面標價（非成交價） ','Listing amount (not sale price) ')+usd(w.pending_latest.amount,w.pending_latest.currency)+'</div>':''));
     return markup+historyStatus(w);
   }
   function moveCell(c){
@@ -114,7 +131,7 @@ const SlabMarket = (() => {
     const watches=snapshot.watches;
     const w=watches.find(x=>x.id===selected)||watches[0];if(w)selected=w.id;
     return '<div data-literal class="market-view"><div class="heading"><div><h1>'+text('庫存最新行情','Latest inventory prices')+'</h1><p class="sub">'+text('看最近成交、發現漲跌、核對店價','Latest sales, market moves and shop pricing')+'</p></div></div>'+dashboard()+
-      '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr>'+[text('卡款 / 版本','Card / variant'),text('卡況 / 評級','Condition / grade'),text('最新成交參考','Latest reference'),text('較上次成交','vs prior sale date'),text('成交日期','Sale date'),text('下次檢查','Next check'),text('採集狀態','Collector status')].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+watches.map(x=>'<tr class="market-watch '+(x.id===selected?'selected':'')+'" data-watch="'+x.id+'" tabindex="0"><td><b>'+h(x.spec.name)+'</b><div class="meta">'+h(x.spec.edition)+'</div></td><td>'+h(groupName(x.spec.group))+'</td><td>'+usd(x.summary.current,x.summary.currency)+referenceSource(x.summary)+(x.summary.current==null&&x.pending_latest?'<div class="meta">'+text('議價或資料待核實','Amount or identity unverified')+'</div>':'')+'</td><td class="'+(x.summary.change>0?'pos':'neg')+'">'+percent(x.summary.change)+'</td><td>'+date(x.summary.current_date)+(x.summary.age_days!=null?'<div class="meta">'+x.summary.age_days+text(' 天前',' days ago')+'</div>':'')+'</td><td>'+h(snapshot.settings.daily?time(x.next_run):text('已暫停','Paused'))+'</td><td>'+collectionStatus(x)+'</td></tr>').join('')+'</tbody></table></div></section>'+(w?detail(w):'')+'<details class="panel"><summary>'+text('採集紀錄','Collection log')+'</summary>'+snapshot.jobs.map(j=>'<p>'+h(time(j.started))+' · '+h(j.status)+' · '+h(j.message)+'</p>').join('')+'</details></div>';
+      '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr>'+[text('卡款 / 版本','Card / variant'),text('卡況 / 評級','Condition / grade'),text('最新成交參考','Latest reference'),text('較上次成交','vs prior sale date'),text('成交日期','Sale date'),text('下次檢查','Next check'),text('採集狀態','Collector status')].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+watches.map(x=>'<tr class="market-watch '+(x.id===selected?'selected':'')+'" data-watch="'+x.id+'" tabindex="0"><td><b>'+h(x.spec.name)+'</b><div class="meta">'+h(x.spec.edition)+'</div></td><td>'+h(groupName(x.spec.group))+'</td><td>'+usd(x.summary.current,x.summary.currency)+referenceSource(x.summary)+(x.summary.current==null&&x.pending_latest?'<div class="meta">'+h(reviewReason(x.pending_latest))+'</div>':'')+'</td><td class="'+(x.summary.change>0?'pos':'neg')+'">'+percent(x.summary.change)+'</td><td>'+date(x.summary.current_date)+(x.summary.age_days!=null?'<div class="meta">'+x.summary.age_days+text(' 天前',' days ago')+'</div>':'')+'</td><td>'+h(snapshot.settings.daily?time(x.next_run):text('已暫停','Paused'))+'</td><td>'+collectionStatus(x)+'</td></tr>').join('')+'</tbody></table></div></section>'+(w?detail(w):'')+'<details class="panel"><summary>'+text('採集紀錄','Collection log')+'</summary>'+snapshot.jobs.map(j=>'<p>'+h(time(j.started))+' · '+h(j.status)+' · '+h(j.message)+'</p>').join('')+'</details></div>';
   }
   function detail(w){
     const s=w.summary,cfg=snapshot.settings;
@@ -126,7 +143,7 @@ const SlabMarket = (() => {
       (s.previous!=null?'<p>'+text('比較日期：','Compared dates: ')+date(s.previous_date)+' → '+date(s.current_date)+text('；同日多筆取中位數。','; same-day sales use the median.')+'</p>':'')+
       (s.current==null?'<p class="market-banner">'+text('尚未取得可用成交金額；不會填入模擬價格。','No usable sale amount yet; no simulated price is substituted.')+'</p>':'<p class="market-banner">'+h(s.basis_label)+' · '+text('歷史成交不因時間較舊而隱藏；請結合成交日期核價。','Historical prices stay visible. Check their dates when pricing.')+'</p>')+
       referenceSource(s)+(s.current_sources||[]).filter(r=>['historical-archive','fanatics-history'].includes(r.source)).map(r=>'<p class="smallnote">'+h(r.provenance_note)+' · '+text('資料核對日：','Evidence checked: ')+h(r.checked_on)+(r.certificate?' · PSA #'+h(r.certificate):'')+'</p>').join('')+
-      (pending?'<p>'+text('最近待核實記錄：','Latest pending record: ')+date(pending.sold_at)+' · '+h(pending.reason)+'<br>'+text('頁面標價（不當作成交價）：','Displayed listing amount (not a verified sale price): ')+usd(pending.amount,pending.currency)+'</p>':'')+
+      (pending?'<p>'+text('最近待核實記錄：','Latest pending record: ')+date(pending.sold_at)+' · '+h(reviewReason(pending))+'<br>'+text('頁面標價（不當作成交價）：','Displayed listing amount (not a verified sale price): ')+usd(pending.amount,pending.currency)+'</p>':'')+
       (!w.fresh?'<p class="smallnote">'+text('尚待完成今日檢查，以上仍顯示已保存的歷史資料。','Today’s check may be pending; saved historical evidence remains visible.')+'</p>':'')+
       '<div class="actions"><button class="btn primary" data-market="price">'+text('調整店價與價簽','Adjust shop price and label')+'</button><button class="btn" data-market="ack" '+(s.current==null?'disabled':'')+'>'+text('已核價，保留店價','Reviewed; keep shop price')+'</button></div>'+diagnostic(w)+'</section>';
   }

@@ -35,14 +35,14 @@ pw=signing_dir/"signing-password"
 if 'SLABPILOT_SIGNING_DIR' in os.environ and not (store.is_file() and pw.is_file()):
     raise RuntimeError("The selected signing directory must contain the existing key and password file.")
 if not store.exists() and '--dev-sign' not in sys.argv and not side_by_side:
-    apk=build/'SlabPilot-Android-0.4.3-unsigned.apk'
+    apk=build/'SlabPilot-Android-0.4.4-unsigned.apk'
     copy_bytes=(build/'aligned.apk').read_bytes();apk.write_bytes(copy_bytes)
     print('Unsigned release prepared; original signing key required for an in-place update:',apk)
     sys.exit(0)
 if not store.exists():
     pw.write_text(secrets.token_hex(32),encoding="ascii")
     run(jdk/"bin/keytool.exe","-genkeypair","-keystore",store,"-storepass:file",pw,"-alias","slabpilot","-keyalg","RSA","-keysize","3072","-validity","3650","-dname","CN=SlabPilot Trial")
-apk=build/("SlabPilot-Sync-0.4.3-preview.apk" if side_by_side else "SlabPilot-Android-0.4.3.apk")
+apk=build/("SlabPilot-Sync-0.4.4-preview.apk" if side_by_side else "SlabPilot-Android-0.4.4.apk")
 signer=bt/"lib/apksigner.jar"
 run(jdk/"bin/java.exe","-jar",signer,"sign","--ks",store,"--ks-pass","file:"+str(pw),"--out",apk,build/"aligned.apk")
 run(jdk/"bin/java.exe","-jar",signer,"verify","--verbose",apk)

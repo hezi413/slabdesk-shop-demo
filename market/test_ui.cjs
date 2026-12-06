@@ -7,7 +7,8 @@ const vm=require('node:vm');
   let summary={current:200,previous:100,current_date:'2026-06-01',previous_date:'2025-12-01',age_days:188,current_count:1,previous_count:1,change:100,alert:true,currency:'HKD',price_basis:'displayed_conversion',basis_label:'HKD reference',reference_key:'sale-1',status:'ready'};
   const history={status:'pending',message:'Automatic history queued',next_run:1};
   const watch=()=>({id:'watch-9',spec:{name:'Shelf card',group:'PSA-9',stock_ids:[stock.id]},summary,history,records:2,last_success:1,last_attempt:1,fresh:false});
-  const snapshot=()=>({settings:{provider:'browser',daily:true,history_enabled:true,browser_once:false,usd_hkd:null},watches:[watch()],jobs:[],guard:{paused:0}});
+  let extraWatches=[];
+  const snapshot=()=>({settings:{provider:'browser',daily:true,history_enabled:true,browser_once:false,usd_hkd:null},watches:[watch(),...extraWatches],jobs:[],guard:{paused:0}});
   const context={URL,Date,Event,AbortSignal,language:'en',page:'home',role:'老板',state:{items:[stock]},
     document:{hidden:false,addEventListener(name,f){listeners[name]=f}},window:{dispatchEvent(){signals++}},
     setTimeout(f){timer=f;return 1},clearTimeout(){timer=null},setInterval(f){interval=f},
@@ -45,5 +46,18 @@ const vm=require('node:vm');
   assert.match(api.priceCell(stock),/Automatic history \/ source/);assert.doesNotMatch(api.priceCell(stock),/Historical backfill/);
   summary={...summary,current:null,previous:null,change:null,alert:false,status:'no_price',reference_key:''};await interval();
   assert.match(api.priceCell(stock),/No reference yet/);assert.equal(api.needsReview(stock),false);
+  const reasons=['议价金额未公开','成交語言待確認','未确认已付款','自訂<原因>',''];
+  extraWatches=reasons.map((reason,i)=>({...watch(),id:'pending-'+i,pending_latest:{reason}}));
+  await interval();
+  const rows=()=>Array.from(api.view().matchAll(/<tr class="market-watch [^>]*>([\s\S]*?)<\/tr>/g),m=>m[1]);
+  const english=rows();
+  assert.equal(english.length,6);assert.doesNotMatch(english[0],/not disclosed/);
+  assert.match(english[1],/Accepted offer amount not disclosed/);
+  assert.match(english[2],/Card language unconfirmed in sale record/);
+  assert.match(english[3],/Payment not confirmed/);assert.match(english[4],/自訂&lt;原因&gt;/);
+  assert.match(english[5],/No review reason provided/);
+  context.language='zh-HK';const hk=rows();
+  assert.match(hk[1],/議價成交金額未公開/);assert.match(hk[2],/成交記錄未確認卡牌語言/);
+  assert.doesNotMatch(hk[2],/議價/);assert.match(hk[3],/成交記錄未確認已付款/);
   console.log('UI: old sale prices, 100% rise, shop-price gap, daily idempotency, review acknowledgment, and HKD repricing passed.');
 })().catch(error=>{console.error(error);process.exitCode=1});
