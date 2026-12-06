@@ -1,0 +1,17 @@
+name = "slabpilot-sync"
+main = "sync-worker.mjs"
+account_id = "fe5dc51d82512a486368ab89f0a70af6"
+compatibility_date = "2025-01-01"
+
+[assets]
+directory = "../assets"
+binding = "ASSETS"
+run_worker_first = true
+
+[[durable_objects.bindings]]
+name = "SHOP"
+class_name = "Shop"
+
+[[migrations]]
+tag = "shop-v1"
+new_sqlite_classes = ["Shop"]

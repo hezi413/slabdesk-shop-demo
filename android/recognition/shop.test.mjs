@@ -1,0 +1,57 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import worker from './sync-worker.mjs';
+import {Shop} from './shop.mjs';
+import {identity,normalize,summarize,historyUrl} from './market-core.mjs';
+function context(db=new DatabaseSync(':memory:')){
+ const ctx={storage:{sql:{exec(sql,...args){const stmt=db.prepare(sql);return stmt.columns().length?stmt.all(...args):((stmt.run(...args)),[])}},transactionSync(f){db.exec('BEGIN');try{const out=f();db.exec('COMMIT');return out}catch(e){db.exec('ROLLBACK');throw e}},async setAlarm(t){ctx.alarm=t},async deleteAlarm(){ctx.alarm=null}},blockConcurrencyWhile:f=>f()};return ctx;
+}
+const item=(id='venusaur',grade='PSA 9')=>({id,name:'Venusaur',no:'15/102',edition:'Base Set 1st Edition Holo English',kind:'psa',grade,price:100,history:[],loc:'A1'});
+const req=(path,body)=>new Request('https://shop.test/v1/shop'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+const change=(card,baseVersion=0)=>({id:card.id,item:card,baseVersion});
+async function save(shop,changes,id=crypto.randomUUID()){const r=await shop.fetch(req('/inventory/changes',{changes,mutationId:id}));return {status:r.status,data:await r.json()};}
+const sold=(id='WEEKLY1234567',price='100',date='2026-01-01T12:00:00.000 PST')=>({id,title:'1999 Pokemon Base Set 1st Edition Venusaur #15 PSA 9',purchasePrice:price,soldDate:date,auctionType:'WEEKLY',gradingService:'PSA',grade:9,category:'Pok茅mon',isComplete:true,paymentStatus:'Paid',purchasedQuantity:0});
+test('same shop data is shared, per-card conflicts cannot overwrite inventory, requests are idempotent',async()=>{
+ const s=new Shop(context(),{});const mutation=crypto.randomUUID(),a=await save(s,[change(item('a'))],mutation);assert.equal(a.status,200);
+ assert.deepEqual(await save(s,[change(item('a'))],mutation),a);
+ await save(s,[change(item('b'))]);assert.equal(s.inventory().items.length,2);
+ assert.equal((await save(s,[change({...item('a'),price:999})])).status,409);assert.equal(s.inventory().items[0].price,100);
+ const updated=await save(s,[change({...item('a'),price:120},a.data.versions.a)]);assert.equal(updated.status,200);
+ assert.equal((await save(s,[{id:'a',baseVersion:a.data.versions.a,deleted:true}])).status,409);
+ assert.equal((await save(s,[{id:'a',baseVersion:updated.data.versions.a,deleted:true}])).status,200);
+ assert.deepEqual(s.inventory().items.map(i=>i.id),['b']);assert.ok(s.inventory().versions.a);
+ assert.equal(s.snapshot().watches.length,1);assert.equal(s.snapshot().watches[0].count,1);
+});
+test('mobile entry creates a real history job, no date cutoff, daily schedule survives restart',async()=>{
+ const db=new DatabaseSync(':memory:'),ctx=context(db),s=new Shop(ctx,{});await save(s,[change(item())]);assert.ok(ctx.alarm);
+ const original=globalThis.fetch;let queried;
+ globalThis.fetch=async url=>{queried=url;return Response.json({_embedded:{SalesRecords:[sold(),sold('WEEKLY1234568','50','2025-01-01T12:00:00.000 PST')]},page:{number:0,totalElements:2,totalPages:1}})};
+ try{await s.alarm()}finally{globalThis.fetch=original}
+ const snapshot=s.snapshot();assert.equal(snapshot.watches[0].summary.current,100);assert.equal(snapshot.watches[0].summary.change,100);assert.equal(snapshot.watches[0].history.status,'ready');assert.ok(snapshot.watches[0].summary.age_days>180);assert.ok(!queried.includes('days='));
+ const restored=new Shop(context(db),{});await restored.ready;assert.equal(restored.snapshot().watches[0].summary.current,100);
+ const before=s.snapshot().jobs.length;await s.alarm();assert.equal(s.snapshot().jobs.length,before);
+});
+test('paid state, exact grades, raw conditions, language and price bases remain separate',async()=>{
+ const spec=await identity(item());assert.equal(normalize(sold(),spec).status,'included');
+ for(const bad of [{...sold(),paymentStatus:'Unpaid'},{...sold(),grade:10},{...sold(),title:sold().title.replace('1999','2000')},{...sold(),title:sold().title+' Portuguese'}])assert.notEqual(normalize(bad,spec).status,'included');
+ const raw=await identity({id:'raw',name:'Mewtwo V',no:'SWSH223',edition:'Black Star Promos English',kind:'raw',condition:'NM'});
+ const record={...sold(),title:'Mewtwo V (SWSH223) [Black Star Promos] Near Mint Holofoil',gradingService:'',grade:null,auctionType:'FIXED',category:'Pok茅mon (English)',purchasedQuantity:1};
+ assert.equal(normalize(record,raw).status,'included');assert.equal(normalize({...record,title:record.title.replace('Near Mint','Lightly Played')},raw).status,'excluded');
+ const r=normalize(sold(),spec),fixed={...r,price_basis:'fanatics_fixed',sold_at:'2026-01-02T12:00:00Z',amount:200};assert.equal(summarize([r,fixed]).previous,null);
+ assert.match(historyUrl(spec),/PSA\+9/);
+});
+test('403/429/challenge persistently pauses without retries or losing prices',async()=>{
+ for(const result of [new Response('',{status:403}),new Response('',{status:429}),new Response('captcha challenge')]){
+  const s=new Shop(context(),{});await save(s,[change(item())]);const old=globalThis.fetch;let calls=0;globalThis.fetch=async()=>{calls++;return result};
+  try{await s.alarm();await s.alarm()}finally{globalThis.fetch=old}
+  assert.equal(calls,1);assert.equal(s.guard().paused,true);
+ }
+});
+test('cloud endpoints require shop auth and approved origins; recognition stays compatible',async()=>{
+ const request=new Request('https://worker.test/v1/shop/inventory',{headers:{Origin:'https://slabpilot.invalid'}});
+ assert.equal((await worker.fetch(request,{SHOP_SCAN_TOKEN:'secret',SHOP:{}})).status,401);
+ assert.equal((await worker.fetch(new Request(request,{headers:{Origin:'https://evil.test',Authorization:'Bearer secret'}}),{SHOP_SCAN_TOKEN:'secret',SHOP:{}})).status,403);
+ let calls=0;const env={SHOP_SCAN_TOKEN:'secret',SHOP:{idFromName:n=>n,get:()=>({fetch:async()=>{calls++;return Response.json({revision:1,items:[]})}})}};
+ const good=await worker.fetch(new Request(request,{headers:{Origin:'https://slabpilot.invalid',Authorization:'Bearer secret'}}),env);assert.equal(good.status,200);assert.equal(calls,1);assert.equal(good.headers.get('Access-Control-Allow-Origin'),'https://slabpilot.invalid');
+});

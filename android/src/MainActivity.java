@@ -33,6 +33,8 @@ public class MainActivity extends Activity {
     private boolean isCardSource(Uri uri) {
         String path=uri.getPath();
         if(path==null)return false;
+        if("www.fanaticscollect.com".equals(uri.getHost()))return path.matches("/(weekly|premier|buy-now)/[0-9a-f-]{36}");
+        if("sales-history-api.services.fanaticscollect.com".equals(uri.getHost()))return path.matches("/api/v1/pub/sales/item/[A-Za-z0-9_-]{5,100}");
         if("www.ebay.com".equals(uri.getHost()))return path.matches("/itm/[0-9]{12}");
         return "www.psacard.com".equals(uri.getHost()) &&
             (path.matches("/cert/[0-9]{1,15}(/psa)?") ||
@@ -67,6 +69,7 @@ public class MainActivity extends Activity {
                 Uri uri=req.getUrl();
                 String path=uri.getPath();
                 if ("https".equals(uri.getScheme()) && !HOST.equals(uri.getHost()) && "/v1/cards/recognize".equals(path) && !req.isForMainFrame())return null;
+                if ("https".equals(uri.getScheme()) && "slabpilot-sync.shawn-0318.workers.dev".equals(uri.getHost()) && path!=null && path.startsWith("/v1/shop/") && !req.isForMainFrame())return null;
                 if ("https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && path!=null && path.matches("/[a-zA-Z0-9._-]+")) {
                     String name=path.substring(1);
                     String mime=name.endsWith(".js")?"text/javascript":name.endsWith(".css")?"text/css":name.endsWith(".png")?"image/png":name.endsWith(".svg")?"image/svg+xml":"text/html";

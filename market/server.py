@@ -97,6 +97,10 @@ class Market:
         self.db_path=db_path; self.lock=threading.RLock(); self.busy=set();self.bridge_seen=None
         token_path=db_path.parent/"browser-pairing.txt"
         self.api_key=os.environ.get("COMPSAPI_KEY", ""); self.stopping=threading.Event()
+        self.cloud_path=db_path.parent/'cloud-link.json'
+        try:self.cloud_config=json.loads(self.cloud_path.read_text(encoding='utf8')) if self.cloud_path.exists() else None
+        except (ValueError,OSError):self.cloud_config=None
+        self.cloud_seen=None
         db_path.parent.mkdir(parents=True,exist_ok=True)
         self.browser_token=token_path.read_text().strip() if token_path.exists() else secrets.token_urlsafe(32)
         if not token_path.exists():token_path.write_text(self.browser_token,encoding="utf-8")
@@ -422,7 +426,7 @@ class Market:
     def claim_history(self):
         """One public search page per lease, sharing the eBay protection circuit."""
         with self.lock,self.db() as db:
-            if not self.settings['daily'] or not self.settings.get('history_enabled',True) or self.busy:return None
+            if self.cloud_config or not self.settings['daily'] or not self.settings.get('history_enabled',True) or self.busy:return None
             if db.execute("SELECT 1 FROM jobs WHERE status='browser-running'").fetchone():return None
             watch=db.execute('SELECT w.*,h.cursor,h.read_count,h.last_attempt AS history_last_attempt,h.query AS history_query FROM watches w JOIN history_tasks h ON h.watch=w.id WHERE w.active=1 AND h.next_run<=? ORDER BY h.next_run LIMIT 1',(time.time(),)).fetchone()
             if not watch:return None
@@ -504,6 +508,60 @@ class Market:
                     try:self.collect(next_watch[0])
                     except ValueError:pass
 
+    def link_cloud(self,data):
+        host=str(data.get('host','')).rstrip('/');token=str(data.get('token',''))
+        if host!='https://slabpilot-sync.shawn-0318.workers.dev' or not re.fullmatch(r'[!-~]{8,500}',token):raise ValueError('请使用店铺共享服务及同步连接码')
+        cfg=dict(host=host,token=token)
+        with self.lock:
+            if cfg!=self.cloud_config:
+                self.cloud_path.write_text(json.dumps(cfg),encoding='utf8');self.cloud_config=cfg
+
+    def cloud_call(self,path,data=None):
+        cfg=self.cloud_config
+        request=urllib.request.Request(cfg['host']+'/v1/shop'+path,
+                    data=json.dumps(data,ensure_ascii=False).encode() if data is not None else None,
+                    headers={'Authorization':'Bearer '+cfg['token'],'Content-Type':'application/json','User-Agent':'SlabPilot-Desktop/0.4'})
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+        with opener.open(request,timeout=20) as result:
+            payload=result.read(8_000_001)
+            if len(payload)>8_000_000:raise ValueError('云端响应过大')
+            return json.loads(payload)
+
+    def cloud_bridge(self):
+        """Outbound only. Cloud inventory drives the local eBay collector; no cookies leave Edge."""
+        sent={};seen_resume=0
+        while not self.stopping.wait(20):
+            if not self.cloud_config:continue
+            try:
+                remote=self.cloud_call('/bridge/pull')
+                items=remote.get('items');guard=remote.get('guard',{})
+                if not isinstance(items,list):continue
+                if items or remote.get('revision',0)>0:self.sync(items)
+                if remote.get('resume_at',0)>seen_resume:
+                    self.resume();seen_resume=remote['resume_at']
+                with self.lock,self.db() as db:
+                    local=db.execute('SELECT * FROM guard WHERE id=1').fetchone()
+                    db.execute('UPDATE guard SET last_request=? WHERE id=1',(max(local['last_request'],guard.get('last_request',0)),))
+                    if guard.get('paused'):db.execute('UPDATE guard SET paused=1,reason=? WHERE id=1',('云端暂停：'+str(guard.get('reason',''))[:300],))
+                ack=[]
+                for ident in remote.get('requests',[]):
+                    try:self.collect(ident,True);ack.append(ident)
+                    except ValueError:pass
+                rows=[];hashes={}
+                snapshot=self.snapshot()
+                for watch in snapshot['watches']:
+                    for row in self.rows(watch['id']):
+                        if row['source'] not in ('ebay-browser','ebay','fanatics-history'):continue
+                        fingerprint=hashlib.sha256(json.dumps(row,sort_keys=True).encode()).hexdigest()
+                        cache_key=watch['id']+row['id']
+                        if sent.get(cache_key)!=fingerprint and len(rows)<100:
+                            rows.append(dict(watch=watch['id'],row=row));hashes[cache_key]=fingerprint
+                self.cloud_call('/bridge',dict(rows=rows,guard=snapshot['guard'],ack=ack))
+                sent.update(hashes);self.cloud_seen=time.time()
+            except (OSError,ValueError,urllib.error.URLError,KeyError,TypeError):
+                # Sync outage never clears a pause or discards the local database.
+                continue
+
 def serve(port,db_path):
     market=Market(db_path)
     class Handler(SimpleHTTPRequestHandler):
@@ -518,9 +576,20 @@ def serve(port,db_path):
             self.send_response(status);self.send_header("Content-Type","application/json; charset=utf-8");self.send_header("Content-Length",str(len(payload)));self.end_headers();self.wfile.write(payload)
         def allowed(self):
             return self.headers.get("Host") in (f"127.0.0.1:{port}",f"localhost:{port}")
+        def cloud_proxy(self,path,body=None):
+            if not market.cloud_config:return self.reply(503,dict(message='共享服务尚未配置'))
+            try:return self.reply(200,market.cloud_call(path,body))
+            except urllib.error.HTTPError as exc:
+                try:data=json.loads(exc.read(1000000))
+                except ValueError:data=dict(message='共享服务请求失败')
+                return self.reply(exc.code,data)
+            except (OSError,ValueError):return self.reply(502,dict(message='共享服务暂不可用，本机数据已保留'))
         def do_GET(self):
             if not self.allowed():return self.reply(403,dict(message="只接受本机访问"))
             path=urlsplit(self.path).path
+            if path.startswith('/api/shop/'):return self.cloud_proxy(path[len('/api/shop'):])
+            if path=='/api/market/cloud-status':return self.reply(200,dict(configured=bool(market.cloud_config),host=market.cloud_config['host'] if market.cloud_config else None))
+            if path=='/api/market/cloud-pairing':return self.reply(200,market.cloud_config or dict(host='https://slabpilot-sync.shawn-0318.workers.dev',token=''))
             if path=="/api/market":return self.reply(200,market.snapshot())
             if path=="/api/market/browser-pairing":return self.reply(200,dict(token=market.browser_token))
             match=re.fullmatch(r"/api/market/([a-f0-9]{20})/sales",path)
@@ -564,6 +633,7 @@ def serve(port,db_path):
                 data=json.loads(self.rfile.read(length))
                 if not isinstance(data,dict):raise ValueError("请求格式无效")
                 path=urlsplit(self.path).path
+                if path.startswith('/api/shop/'):return self.cloud_proxy(path[len('/api/shop'):],data)
                 if path=="/api/market/settings":market.config(data)
                 elif path=="/api/market/resume":market.resume()
                 elif path=="/api/market/daily-open":market.daily_open()
@@ -571,6 +641,7 @@ def serve(port,db_path):
                 elif path=="/api/market/identity":market.identity(str(data.get("id", "")),data)
                 elif path=="/api/market/collect":market.collect(str(data.get("id", "")),True)
                 elif path=="/api/market/history":market.queue_history(str(data.get('id','')),True)
+                elif path=="/api/market/cloud-link":market.link_cloud(data)
                 elif path=="/api/market/import":
                     added,invalid=market.ingest(str(data.get("id", "")),data.get("items"))
                     return self.reply(200,dict(added=added,invalid=invalid))
@@ -588,6 +659,7 @@ def serve(port,db_path):
             self.send_header("Access-Control-Allow-Private-Network","true");self.end_headers()
     server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
     threading.Thread(target=market.scheduler,daemon=True).start()
+    threading.Thread(target=market.cloud_bridge,daemon=True).start()
     print(f"SlabPilot daily market: http://127.0.0.1:{port}/#market",flush=True)
     try:server.serve_forever()
     finally:market.stopping.set();server.server_close()

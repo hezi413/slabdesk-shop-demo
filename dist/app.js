@@ -98,7 +98,7 @@ function pct(n){return (n>0?"+":"")+Number(n.toFixed(1))+"%"}
 function suggested(c){return round(latest(c)*(1+c.markup/100))}
 function queue(){return state.items.filter(c=>c.pending)}
 function activity(msg){state.events.unshift({t:Date.now(),msg});state.events.length=Math.min(100,state.events.length)}
-function save(){try{localStorage.setItem(key,JSON.stringify(state))}catch{}}
+function save(){try{localStorage.setItem(key,JSON.stringify(state));if(typeof ShopSync!=="undefined")ShopSync.changed()}catch{}}
 function toast(msg){clearTimeout(toastTimer);$("#toast").textContent=translate(msg);$("#toast").style.display="block";toastTimer=setTimeout(()=>$("#toast").style.display="none",2600)}
 function thumbnail(c){if(realCard(c))return '<img class="tiny" alt="" src="'+esc(c.thumb)+'">';return '<img class="tiny" alt="" src="'+c.id+'.png">'}
 function badge(c){return '<span class="taggrade">'+esc(c.grade)+'</span>'}

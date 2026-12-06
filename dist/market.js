@@ -9,6 +9,8 @@ const SlabMarket = (() => {
   const percent=value=>value==null?"—":(value>0?"+":"")+value.toFixed(1)+"%";
   const groupName=g=>g?.startsWith("raw-")?text("裸卡 ","Raw ")+g.slice(4):g?.replace("-"," ")||"—";
   async function api(path,body){
+    if(typeof ShopSync!=="undefined"&&ShopSync.configured())return ShopSync.api('/market'+path,body);
+    if(typeof location!=="undefined"&&location.hostname==='slabpilot.invalid')throw Error(text('请在共享连接设置填写店舖連線碼','Enter the shop token in shared connection settings'));
     const response=await fetch("/api/market"+path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(12000)});
     let data;try{data=await response.json()}catch{throw Error(text("請用本地行情服務開啟此頁：python -m market.server","Start the market server: python -m market.server"))}
     if(!response.ok)throw Error(data.message||"Request failed");return data;
@@ -26,7 +28,7 @@ const SlabMarket = (() => {
   }
   async function refresh(){
     try{const next=await api("");const changed=JSON.stringify({...next,server_time:0})!==JSON.stringify(snapshot?{...snapshot,server_time:0}:null);snapshot=next;errorMessage="";if(changed&&(page==="market"||page==="home"))render()}
-    catch(e){errorMessage=e.message;if(page==="market")render()}
+    catch(e){errorMessage=e.message;if(page==="market"||page==="home")render()}
   }
   function watchFor(c){return snapshot?.watches.find(w=>w.spec.stock_ids.includes(c.id))}
   function cell(c){
@@ -69,11 +71,11 @@ const SlabMarket = (() => {
     return s?.change!=null?'<span class="'+(s.change>0?'pos':'neg')+'">'+percent(s.change)+'</span><div class="meta">'+text('較 ','vs ')+date(s.previous_date)+'</div>':'<span class="sub">'+text(s?.current!=null?'只有一個成交日':'—',s?.current!=null?'One sale date':'—')+'</span>';
   }
   function dashboard(){
-    if(!snapshot)return '<section class="panel market-detail"><h2>'+text('架上庫存行情','Shelf price watch')+'</h2><p>'+h(errorMessage||text('正在讀取已保存行情，並檢查今日更新…','Loading saved prices and checking today’s update…'))+'</p></section>';
+    if(!snapshot)return (typeof ShopSync!=="undefined"?ShopSync.banner():'')+'<section class="panel market-detail"><h2>'+text('架上庫存行情','Shelf price watch')+'</h2><p>'+h(errorMessage||text('正在讀取已保存行情，並檢查今日更新…','Loading saved prices and checking today’s update…'))+'</p></section>';
     const candidates=state.items.filter(c=>needsReview(c));
     const watches=snapshot.watches,today=shopDay(Date.now());
     const checked=watches.filter(w=>[w.last_attempt,w.history?.last_attempt].some(t=>t&&shopDay(t*1000)===today)).length;
-    return '<section class="panel market-detail" data-literal><div class="panelhead"><div><h2>'+text('架上庫存 · 調價提醒','Shelf inventory · pricing review')+'</h2><p class="meta">'+text('每日首次開啟自動檢查；同一天不重複採集。保留最近已取得的成交，不限七日。','First opening each day queues an update. Saved latest sales remain visible regardless of age.')+'</p></div><button class="btn" data-market="settings">'+text('採集設定','Collector settings')+'</button></div>'+
+    return (typeof ShopSync!=="undefined"?ShopSync.banner():'')+'<section class="panel market-detail" data-literal><div class="panelhead"><div><h2>'+text('架上庫存 · 調價提醒','Shelf inventory · pricing review')+'</h2><p class="meta">'+text('每日首次開啟自動檢查；同一天不重複採集。保留最近已取得的成交，不限七日。','First opening each day queues an update. Saved latest sales remain visible regardless of age.')+'</p></div><button class="btn" data-market="settings">'+text('採集設定','Collector settings')+'</button></div>'+
       '<div class="band">'+[[text('需要核對店價','Review shop price'),candidates.length],[text('已有參考價','With reference price'),watches.filter(w=>w.summary.current!=null).length],[text('今日已嘗試檢查','Checked today'),checked+' / '+watches.length]].map(([a,b])=>'<div class="metric"><div><small>'+a+'</small><div class="num">'+b+'</div></div></div>').join('')+'</div>'+
       (snapshot.guard?.paused?'<p class="market-banner">'+text('採集保護性暫停：','Collection paused: ')+h(snapshot.guard.reason)+' <button class="btn" data-market="resume">'+text('檢查後恢復','Review and resume')+'</button></p>':'')+
       (errorMessage?'<p class="err">'+h(errorMessage)+'</p>':'')+
@@ -129,6 +131,11 @@ const SlabMarket = (() => {
   }
   function settings(){
     const cfg=snapshot.settings;
+    if(cfg.cloud){
+      modal(text('共享行情設定','Shared market settings'),'<form id="cloud-market-settings" data-literal><p>'+text('手机和电脑共享库存及价格；Fanatics 历史查询由云端每日执行。eBay 登录采集仍需要电脑 Edge 和本地服务在线。','Inventory and prices are shared. Fanatics history runs daily in the cloud; eBay requires the desktop collector and Edge.')+'</p><label><input type="checkbox" name="daily" '+(cfg.daily?'checked':'')+'> '+text('每日自动更新','Daily automatic updates')+'</label><label><input type="checkbox" name="history_enabled" '+(cfg.history_enabled?'checked':'')+'> '+text('自动查询历史成交','Automatic sale history')+'</label><label>USD/HKD<input class="field" name="rate" type="number" step="0.0001" value="'+(cfg.usd_hkd??'')+'"></label><button class="btn primary">'+text('保存共享設定','Save shared settings')+'</button></form>','cloudMarketSettings');
+      document.querySelector('#cloud-market-settings').onsubmit=async e=>{e.preventDefault();try{const f=e.target;await api('/settings',{daily:f.daily.checked,history_enabled:f.history_enabled.checked,usd_hkd:f.rate.value?Number(f.rate.value):null});closeModal();await refresh()}catch(e){error(e.message)}};
+      return;
+    }
     modal(text("每日採集設定","Daily collector settings"),'<form id="market-settings" data-literal><label>'+text("數據源","Data source")+'<select class="field" name="provider"><option value="ebay" '+(cfg.provider==='ebay'?'selected':'')+'>'+text("eBay 公開成交頁（無密鑰，可能被拒絕）","eBay sold pages (no key; access may be denied)")+'</option><option value="compsapi" '+(cfg.provider==='compsapi'?'selected':'')+'>CompsAPI</option><option value="browser" '+(cfg.provider==="browser"?"selected":"")+'>Edge browser bridge</option></select></label><button type="button" class="btn" data-market="pairing">'+text("瀏覽器配對碼","Browser pairing code")+'</button><p class="smallnote">'+text("全局一次一個任務，日常任務至少間隔 3 分鐘；遇到驗證、限流或拒絕即暫停。不設每日固定次數上限。這些限制不能保證不封號。","One task at a time with a 3-minute minimum gap. No fixed daily count cap. Challenges, rate limits or denials pause collection. These limits do not guarantee account safety.")+'</p><label><input type="checkbox" name="history_enabled" '+(cfg.history_enabled!==false?'checked':'')+'> '+text('自動查詢 Fanatics 歷史成交（無需密鑰）；新卡入庫及每日更新','Query Fanatics history automatically (no key); on entry and daily')+'</label><p class="smallnote">'+text('歷史查詢不限最近幾日，按系列、版本、語言及評級／裸卡卡況匹配，只使用來源確認已付款的成交；平台沒有收錄時會顯示未找到。與 eBay 共用暫停保護和請求間隔。','History has no date cutoff. Match variant, language and grade/raw condition; only source-confirmed paid sales are eligible. No matching archived sale is reported explicitly. Shares the eBay pause protection and request interval.')+'</p><label>CompsAPI API key<input class="field" name="api_key" type="password" autocomplete="off" placeholder="'+text(cfg.has_key?'已配置；留空保留':'尚未配置',cfg.has_key?'Configured; leave blank to keep':'Not configured')+'"></label><p class="meta">'+text("密鑰只保留在本地服務記憶體，重啟後需重新填寫；也可啟動前設定 COMPSAPI_KEY 環境變數。不會寫入瀏覽器或回傳給頁面。","Keys stay in server memory only and must be re-entered after restart, or set COMPSAPI_KEY before startup. Keys are never saved in browser storage or returned to the page.")+'</p><label><input type="checkbox" name="clear_key"> '+text("清除已存密鑰","Clear configured key")+'</label><label><input type="checkbox" name="browser_once" '+(cfg.browser_once!==false?"checked":"")+'> '+text("瀏覽器只驗證一次，完成後自動暫停","Browser single-run verification; pause automatically afterward")+'</label><label><input type="checkbox" name="daily" '+(cfg.daily?'checked':'')+'> '+text("入庫後立即排隊，之後每個營業日首次開啟檢查一次","Queue new cards automatically; check once per Shanghai calendar day")+'</label><label>'+text("USD/HKD 換算匯率（選填，手動設定）","USD/HKD conversion rate (optional, manual)")+'<input class="field" type="number" step="0.0001" min="1.0001" max="19.9999" name="usd_hkd" value="'+(cfg.usd_hkd??'')+'"></label><p class="smallnote">'+text("每個卡款、版本及卡況／評級共用一個任務。CompsAPI 每次讀取最多 240 筆；可能有樣本截斷。第三方成交金額仍需核對。","One task per card variant and condition/grade. CompsAPI reads up to 240 sales per request; results may be incomplete. Verify third-party sale prices.")+'</p><div class="actions"><button class="btn primary">'+text("儲存設定","Save settings")+'</button></div></form>',"marketSettings");
     $('#market-settings').onsubmit=async e=>{e.preventDefault();const f=e.target;try{await api('/settings',{provider:f.provider.value,api_key:f.api_key.value,clear_key:f.clear_key.checked,daily:f.daily.checked,browser_once:f.browser_once.checked,history_enabled:f.history_enabled.checked,usd_hkd:f.usd_hkd.value?Number(f.usd_hkd.value):null});closeModal();await refresh();toast(text("採集設定已儲存","Collector settings saved"))}catch(e){error(e.message)}};
   }
@@ -163,7 +170,7 @@ const SlabMarket = (() => {
   document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.marketStock){SlabMarket.open(e.target.dataset.marketStock);return}if(e.key==='Enter'&&e.target.dataset.watch){selected=e.target.dataset.watch;render()}});
   setInterval(async()=>{if(polling||document.hidden)return;polling=true;try{syncStock();await checkDay();await refresh()}finally{polling=false}},5000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkDay().then(refresh).catch(()=>{})}});
-  return {view,cell,dashboard,priceCell,moveCell,needsReview,change(c){return watchFor(c)?.summary.change??-Infinity},syncStock,open(id){selected=snapshot?.watches.find(w=>w.id===id||w.spec.stock_ids.includes(id))?.id||id||selected;navigate('market');refresh()}};
+  return {view,cell,dashboard,priceCell,moveCell,needsReview,reference(c){return watchFor(c)?.summary||null},change(c){return watchFor(c)?.summary.change??-Infinity},syncStock,open(id){selected=snapshot?.watches.find(w=>w.id===id||w.spec.stock_ids.includes(id))?.id||id||selected;navigate('market');refresh()}};
 })();
 
 SlabMarket.syncStock();
