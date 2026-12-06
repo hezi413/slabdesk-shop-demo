@@ -1,5 +1,7 @@
 # SlabPilot Android
 
+Version 0.4.3 fixes the shared Worker's history request for the configured Cloudflare compatibility date. It stops on redirects, retains the request interval, and requeues active watches affected by the previous redirect configuration error on upgrade. Publish the shared Worker via the commands below. Installing the APK alone cannot upgrade the remote Worker. Verify the new attempt in the collection log; past error entries are retained.
+
 Version 0.4.2 identifies individual missing or unrecognized matching fields in the market view and the matching form. The app checks the values locally, including with older cloud responses, and distinguishes an English-only server rejection from incomplete card details.
 
 Version 0.4.1 reads the printed card language at scan time and displays an editable language choice. Language remains part of the inventory edition for older clients. Both the recognition Worker and the shared inventory Worker need the corresponding release for end-to-end language-aware prices. The desktop collector uses the same vocabulary. A comparable needs matching sale-language evidence, including the script for Chinese; uncertain sales remain pending.

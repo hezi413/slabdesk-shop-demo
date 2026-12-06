@@ -76,3 +76,35 @@ test('reports each missing matching field and leaves valid fields out',async()=>
  assert.equal((await identity({...example,edition:'EX Holon Phantoms German'})).identity_error,undefined);
  assert.match((await identity({...example,edition:'EX Holon Phantoms English German'})).identity_error,/多個語言/);
 });
+
+test('history uses Workers-compatible manual redirects and never requests the redirect target',async()=>{
+ const s=new Shop(context(),{});await save(s,[change(item())]);
+ const old=globalThis.fetch,urls=[];
+ globalThis.fetch=async(url,opts)=>{
+  urls.push(String(url));assert.equal(opts.redirect,'manual');
+  return new Response(null,{status:302,headers:{Location:'https://example.invalid/redirect'}});
+ };
+ try{await s.alarm();await s.alarm()}finally{globalThis.fetch=old}
+ assert.equal(urls.length,1);assert.equal(s.guard().paused,true);
+ assert.match(s.snapshot().watches[0].message,/重新導向.*302/);
+ assert.equal(s.snapshot().watches[0].summary.current,null);
+});
+test('upgrading requeues the redirect configuration error without deleting job history',async()=>{
+ const db=new DatabaseSync(':memory:'),s=new Shop(context(db),{});
+ await save(s,[change(item())]);const w=s.snapshot().watches[0];
+ const msg="Invalid redirect value. Use 'follow' or 'manual'. To use 'error', enable the fetch_redirect_error compatibility flag.";
+ s.sql.exec("UPDATE watches SET status='error',message=? WHERE id=?",msg,w.id);
+ s.sql.exec("INSERT INTO jobs(watch,started,status,message) VALUES(?,1,'error',?)",w.id,msg);
+ s.sql.exec("DELETE FROM meta WHERE key='redirect_mode_v1'");
+ const reopened=new Shop(context(db),{});await reopened.ready;
+ assert.equal(reopened.snapshot().watches[0].history.status,'pending');
+ assert.equal(reopened.snapshot().jobs[0].message,msg);assert.ok(reopened.ctx.alarm);
+});
+test('saving a valid identity clears the old status before the next scheduled query',async()=>{
+ const s=new Shop(context(),{});await save(s,[change(item())]);
+ const w=s.snapshot().watches[0];
+ s.sql.exec("UPDATE watches SET status='identity',message='legacy error' WHERE id=?",w.id);
+ const res=await s.fetch(req('/market/identity',{id:w.id,english_name:w.spec.en,number:w.spec.number,edition:w.spec.edition}));
+ assert.equal(res.status,200);const after=s.snapshot().watches[0];
+ assert.equal(after.history.status,'pending');assert.equal(after.spec.identity_error,undefined);assert.notEqual(after.message,'legacy error');
+});

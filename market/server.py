@@ -178,6 +178,10 @@ class Market:
                 db.execute("UPDATE watches SET spec=? WHERE id=?",(json.dumps(spec,ensure_ascii=False),watch['id']))
                 if spec.get('identity_error'):
                     db.execute("UPDATE history_tasks SET message=? WHERE watch=? AND status='identity'",(spec['identity_error'],watch['id']))
+                else:
+                    db.execute("UPDATE history_tasks SET status='pending',message='匹配資料已核對，歷史查詢已排隊',cursor=0,next_run=0 WHERE watch=? AND status='identity'",(watch['id'],))
+                    if json.loads(watch['spec']).get('identity_error'):
+                        db.execute("UPDATE watches SET message='匹配資料已核對，等候採集',next_run=0 WHERE id=?",(watch['id'],))
                 for record in db.execute("SELECT item,sold,data FROM sales WHERE watch=?",(watch['id'],)).fetchall():
                     row=json.loads(record['data'])
                     if row.get('reason')=='店主人工核对':continue

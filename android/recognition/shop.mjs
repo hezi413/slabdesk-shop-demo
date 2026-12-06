@@ -56,7 +56,24 @@ export class Shop {
     }
     this.set('identity_messages_v2',true);
    }
+   let requeued=false;
+   if(!this.get('identity_queue_v3',false)){
+    for(const w of this.all("SELECT id,spec FROM watches WHERE status='identity'")){
+     const spec=parse(w.spec),issues=languages.identityIssues(spec);
+     if(issues.length)continue;
+     delete spec.identity_error;requeued=true;
+     this.sql.exec("UPDATE watches SET spec=?,status='pending',message='匹配資料已核對，歷史查詢已排隊',cursor=0,next_run=0 WHERE id=?",JSON.stringify(spec),w.id);
+    }
+    this.set('identity_queue_v3',true);
+   }
    if(this.all("SELECT id FROM jobs WHERE status='running'").length){this.set('guard',{...this.get('guard',{}),paused:true,reason:'云端任务中断，需人工检查后恢复'});this.sql.exec("UPDATE jobs SET status='error',finished=?,message='任务中断，已保护性暂停' WHERE status='running'",Date.now());}
+   if(!this.get('redirect_mode_v1',false)){
+    const fixed=this.all("SELECT id FROM watches WHERE active=1 AND status='error' AND message LIKE 'Invalid redirect value%' AND message LIKE '%fetch_redirect_error%'");
+    for(const w of fixed)this.sql.exec("UPDATE watches SET status='pending',message='歷史查詢已重新排隊',next_run=0 WHERE id=?",w.id);
+    requeued=requeued||fixed.length>0;
+    this.set('redirect_mode_v1',true);
+   }
+   if(requeued)await this.schedule();
   });
  }
  all(sql,...args){return [...this.sql.exec(sql,...args)];}
@@ -109,7 +126,8 @@ export class Shop {
   this.set('guard',{...g,last_request:now});this.sql.exec("UPDATE watches SET last_attempt=?,next_run=?,status='running',message='云端自动查询历史成交' WHERE id=?",now,nextDay(now),w.id);
   this.sql.exec("INSERT INTO jobs(watch,started,status,message) VALUES(?,?,'running','云端自动历史查询')",w.id,now);const job=this.all('SELECT last_insert_rowid() AS id')[0].id;
   try{
-   const res=await fetch(historyUrl(spec,page),{headers:{Accept:'application/json','User-Agent':'SlabPilot/0.4 (coursework price research)'},redirect:'error',signal:AbortSignal.timeout(30000)});
+   const res=await fetch(historyUrl(spec,page),{headers:{Accept:'application/json','User-Agent':'SlabPilot/0.4 (coursework price research)'},redirect:'manual',signal:AbortSignal.timeout(30000)});
+   if(res.status>=300&&res.status<400)throw Error('來源回傳重新導向（HTTP '+res.status+'），查詢已暫停');
    if(!res.ok)throw Error('HTTP '+res.status);
    const text=await res.text();if(text.length>8000000||/captcha|pardon our interruption|verify you are|too many requests|access denied/i.test(text))throw Error('数据源验证、限流或响应异常');
    const payload=parse(text),meta=payload.page,items=payload._embedded?.SalesRecords||[];
@@ -120,7 +138,7 @@ export class Shop {
    const message=`云端已读取第 ${page+1} 页 ${items.length} 笔；`+(more?'继续查询更早成交，等待请求间隔。':summary.current!=null?'已取得同款已付款成交。':'本数据源未找到符合版本、语言、评级／卡况及付款要求的成交。');
    this.sql.exec('UPDATE watches SET last_success=?,next_run=?,cursor=?,read_count=?,total=?,status=?,message=? WHERE id=?',Date.now(),more?Date.now()+180000:nextDay(Date.now()),more?page+1:0,(page===0?0:w.read_count)+items.length,meta.totalElements,more?'pending':'ready',message,w.id);
    this.sql.exec("UPDATE jobs SET finished=?,status='success',message=? WHERE id=?",Date.now(),message,job);
-  }catch(e){const message=String(e.message).slice(0,350);if(/HTTP (401|403|429)|验证|限流|异常|全部无效|JSON/i.test(message))this.set('guard',{...this.guard(),paused:true,reason:message});this.sql.exec("UPDATE watches SET status='error',message=? WHERE id=?",message,w.id);this.sql.exec("UPDATE jobs SET finished=?,status='error',message=? WHERE id=?",Date.now(),message,job);
+  }catch(e){const message=String(e.message).slice(0,350);if(/HTTP (401|403|429)|重新導向|验证|限流|异常|全部无效|JSON/i.test(message))this.set('guard',{...this.guard(),paused:true,reason:message});this.sql.exec("UPDATE watches SET status='error',message=? WHERE id=?",message,w.id);this.sql.exec("UPDATE jobs SET finished=?,status='error',message=? WHERE id=?",Date.now(),message,job);
   }finally{this.running=false;await this.schedule();}
  }
  ebay(row,spec){
@@ -158,7 +176,7 @@ export class Shop {
    if(path==='/market/resume'){this.set('guard',{...this.guard(),paused:false,reason:''});this.set('resume_at',Date.now());this.sql.exec("UPDATE watches SET next_run=?,status='pending' WHERE active=1 AND status='error'",Date.now());}
    else if(path==='/market/settings'){const old=this.config(),rate=body.usd_hkd;if(rate!=null&&(!Number.isFinite(rate)||rate<=1||rate>=20))throw Error('汇率无效');this.set('settings',{...old,daily:body.daily===true,history_enabled:body.history_enabled!==false,usd_hkd:rate??null});}
    else if(['/market/history','/market/collect'].includes(path)){if(!this.all('SELECT id FROM watches WHERE id=? AND active=1',body.id).length)throw Error('库存任务不存在');if(path.endsWith('/collect'))this.sql.exec('INSERT OR REPLACE INTO requests VALUES(?,?)',body.id,Date.now());else this.sql.exec("UPDATE watches SET next_run=0,cursor=0,status='pending',message='历史查询已排队' WHERE id=?",body.id);}
-   else if(path==='/market/identity'){const old=this.all('SELECT spec FROM watches WHERE id=?',body.id)[0];if(!old)throw Error('任务不存在');const spec=parse(old.spec),newSpec=await identity({id:'identity-edit',name:body.english_name,no:body.number,edition:body.edition,kind:spec.group.startsWith('raw-')?'raw':spec.group.split('-')[0].toLowerCase(),grade:spec.group.replace('-',' '),condition:spec.group.slice(4),designation:body.label});if(newSpec.identity_error)throw Error(newSpec.identity_error);delete spec.identity_error;delete spec.catalog_id;Object.assign(spec,newSpec,{id:body.id,name:spec.name,identity_override:true});this.sql.exec('UPDATE watches SET spec=?,next_run=0,cursor=0 WHERE id=?',JSON.stringify(spec),body.id);for(const row of this.rows(body.id)){[row.status,row.reason]=classify(row,spec);this.sql.exec('UPDATE sales SET data=? WHERE watch=? AND item=? AND sold=?',JSON.stringify(row),body.id,row.item_id,row.sold_at);}}
+   else if(path==='/market/identity'){const old=this.all('SELECT spec FROM watches WHERE id=?',body.id)[0];if(!old)throw Error('任务不存在');const spec=parse(old.spec),newSpec=await identity({id:'identity-edit',name:body.english_name,no:body.number,edition:body.edition,kind:spec.group.startsWith('raw-')?'raw':spec.group.split('-')[0].toLowerCase(),grade:spec.group.replace('-',' '),condition:spec.group.slice(4),designation:body.label});if(newSpec.identity_error)throw Error(newSpec.identity_error);delete spec.identity_error;delete spec.catalog_id;Object.assign(spec,newSpec,{id:body.id,name:spec.name,identity_override:true});this.sql.exec("UPDATE watches SET spec=?,next_run=0,cursor=0,status='pending',message='匹配資料已核對，歷史查詢已排隊' WHERE id=?",JSON.stringify(spec),body.id);for(const row of this.rows(body.id)){[row.status,row.reason]=classify(row,spec);this.sql.exec('UPDATE sales SET data=? WHERE watch=? AND item=? AND sold=?',JSON.stringify(row),body.id,row.item_id,row.sold_at);}}
    else if(path==='/market/review'){const found=this.rows(body.id).find(r=>r.id===body.sale_id);if(!found||!['include','exclude'].includes(body.action))throw Error('成交不存在');if(body.action==='include'){const w=this.all('SELECT spec FROM watches WHERE id=?',body.id)[0];const mismatch=languageMismatch(found,parse(w.spec));if(mismatch)throw Error(mismatch);}if(body.action==='include'&&found.price_basis==='displayed_conversion')throw Error('换算展示价不能当作原币成交确认');Object.assign(found,{status:body.action==='include'?'included':'excluded',reason:'店主人工核对'});this.sql.exec('UPDATE sales SET data=? WHERE watch=? AND item=? AND sold=?',JSON.stringify(found),body.id,found.item_id,found.sold_at);}
    else return response(404,{error:'该操作仍需在电脑本地服务执行'});
    await this.schedule();return response(200,{ok:true});

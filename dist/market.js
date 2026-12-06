@@ -27,20 +27,25 @@ const SlabMarket = (() => {
     if(immediate)synchronize();else syncTimer=setTimeout(synchronize,250);
   }
   let languageTools;
+  const legacyFields=/补全英文卡名、卡号、系列、版本与语言|補全英文卡名、卡號、系列、版本與語言|第一版采集英文版|English 语言标记/;
   function identityNotice(spec,message){
-    if(!spec?.identity_error||!languageTools)return message;
+    if(!spec||!message||!languageTools||!(message===spec?.identity_error||legacyFields.test(message)))return message;
     const issues=languageTools.identityIssues(spec);
     if(issues.length)return issues.map(i=>text(i.hk,i.en)).join(text("；"," "));
-    return legacyIdentityMessage(message||spec.identity_error,languageTools.one(spec.edition));
+    if(!legacyFields.test(message))return message;
+    if(languageTools.one(spec.edition)==="English"&&!/English|英文|英版/i.test(spec.edition)){
+      return text("已識別為英文。請在「匹配資料」儲存一次，以更新舊語言標記。","Detected English. Save the matching identity to update the old language marker.");
+    }
+    return text("卡牌資料已齊；服務仍回報缺少資料。請開啟「匹配資料」重新儲存核對。","All fields are present, but the service still flags missing details. Open matching identity and save to recheck.");
   }
   function legacyIdentityMessage(message,lang){
-    if(!/补全英文卡名、卡号、系列、版本与语言|補全英文卡名、卡號、系列、版本與語言|第一版采集英文版|English 语言标记/.test(message||""))return message;
+    if(!legacyFields.test(message||""))return message;
     if(lang&&lang!=="English")return text("資料已填齊。此行情服務仍要求英文版，請保留實際卡面語言並更新行情服務。","Fields are complete. This market service still requires English. Keep the printed language and update the service.");
-    return text("資料已填齊，但行情服務未說明拒絕原因。請確認服務版本。","Fields are complete, but the market service did not identify the rejected field. Check its version.");
+    return text("行情服務仍未接受這份完整資料。請店舖管理員更新行情服務。","The market service still rejects these complete details. Ask the shop administrator to update the service.");
   }
-  async function refresh(){
-    try{const next=await api("");if(!languageTools&&next.watches.some(w=>w.spec?.identity_error))languageTools=await loadCardLanguages();const changed=JSON.stringify({...next,server_time:0})!==JSON.stringify(snapshot?{...snapshot,server_time:0}:null);snapshot=next;errorMessage="";if(changed&&(page==="market"||page==="home"))render()}
-    catch(e){errorMessage=e.message;if(page==="market"||page==="home")render()}
+  async function refresh(reportFailure=false){
+    try{const next=await api("");if(!languageTools&&next.watches.some(w=>w.spec?.identity_error||legacyFields.test(w.message)||legacyFields.test(w.history?.message)))languageTools=await loadCardLanguages();const changed=JSON.stringify({...next,server_time:0})!==JSON.stringify(snapshot?{...snapshot,server_time:0}:null);snapshot=next;errorMessage="";if(changed&&(page==="market"||page==="home"))render();return next}
+    catch(e){errorMessage=e.message;if(page==="market"||page==="home")render();if(reportFailure===true)throw e}
   }
   function watchFor(c){return snapshot?.watches.find(w=>w.spec.stock_ids.includes(c.id))}
   function cell(c){
@@ -68,10 +73,20 @@ const SlabMarket = (() => {
     if(!rows.length)return '';
     return '<div class="meta">'+rows.map(r=>'<a target="_blank" rel="noopener noreferrer" href="'+h(r.url)+'">'+h(r.venue)+' · '+(r.source==='fanatics-history'?text('自動歷史查詢／原頁','Automatic history / source'):text('歷史補錄／原頁','Historical backfill / source'))+'</a> · '+text(r.payment_status==='Paid'?'來源標記已付款':'付款狀態未核實',r.payment_status==='Paid'?'Source marks Paid':'Payment unverified')).join(' · ')+'<br>'+h(s.basis_label)+'</div>';
   }
-  function historyStatus(w){
+  function historyStatus(w,alreadyShown){
     const t=w?.history;
     if(!snapshot.settings.history_enabled)return '<p class="meta">'+text('自動歷史查詢已關閉','Automatic history disabled')+'</p>';
-    return '<p class="meta">'+text('自動歷史查詢：','Automatic history: ')+h(identityNotice(w.spec,t?.message)||text('等待建立任務','Queue pending'))+(t?.last_success?'<br>'+text('上次成功：','Last success: ')+h(time(t.last_success)):'')+(t?.status==='pending'?'<br>'+text('排隊時間：','Queued for: ')+h(time(Math.max(t.next_run||0,snapshot.guard?.next_allowed||0))):'')+'</p>';
+    const message=identityNotice(w?.spec,t?.message)||text('等待建立任務','Queue pending'),lines=[];
+    if(message!==alreadyShown)lines.push(text('自動歷史查詢：','Automatic history: ')+h(message));
+    if(t?.last_success)lines.push(text('上次成功：','Last success: ')+h(time(t.last_success)));
+    if(t?.status==='pending')lines.push(text('排隊時間：','Queued for: ')+h(time(Math.max(t.next_run||0,snapshot.guard?.next_allowed||0))));
+    return lines.length?'<p class="meta">'+lines.join('<br>')+'</p>':'';
+  }
+  function collectionStatus(w){
+    const message=w.busy?text('採集中','Collecting'):identityNotice(w.spec,w.message);
+    const edit=w.spec.identity_error||legacyFields.test(w.history?.message)||legacyFields.test(w.message);
+    const button=edit?'<div><button class="textbtn" data-market="identity" data-identity-watch="'+h(w.id)+'">'+text('匹配資料','Matching identity')+'</button></div>':'';
+    return h(message)+historyStatus(w,message)+button;
   }
   function priceCell(c){
     const w=watchFor(c),s=w?.summary;
@@ -99,7 +114,7 @@ const SlabMarket = (() => {
     const watches=snapshot.watches;
     const w=watches.find(x=>x.id===selected)||watches[0];if(w)selected=w.id;
     return '<div data-literal class="market-view"><div class="heading"><div><h1>'+text('庫存最新行情','Latest inventory prices')+'</h1><p class="sub">'+text('看最近成交、發現漲跌、核對店價','Latest sales, market moves and shop pricing')+'</p></div></div>'+dashboard()+
-      '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr>'+[text('卡款 / 版本','Card / variant'),text('卡況 / 評級','Condition / grade'),text('最新成交參考','Latest reference'),text('較上次成交','vs prior sale date'),text('成交日期','Sale date'),text('下次檢查','Next check'),text('採集狀態','Collector status')].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+watches.map(x=>'<tr class="market-watch '+(x.id===selected?'selected':'')+'" data-watch="'+x.id+'" tabindex="0"><td><b>'+h(x.spec.name)+'</b><div class="meta">'+h(x.spec.edition)+'</div></td><td>'+h(groupName(x.spec.group))+'</td><td>'+usd(x.summary.current,x.summary.currency)+referenceSource(x.summary)+(x.summary.current==null&&x.pending_latest?'<div class="meta">'+text('議價或資料待核實','Amount or identity unverified')+'</div>':'')+'</td><td class="'+(x.summary.change>0?'pos':'neg')+'">'+percent(x.summary.change)+'</td><td>'+date(x.summary.current_date)+(x.summary.age_days!=null?'<div class="meta">'+x.summary.age_days+text(' 天前',' days ago')+'</div>':'')+'</td><td>'+h(snapshot.settings.daily?time(x.next_run):text('已暫停','Paused'))+'</td><td>'+h(x.busy?text('採集中','Collecting'):identityNotice(x.spec,x.message))+historyStatus(x)+'</td></tr>').join('')+'</tbody></table></div></section>'+(w?detail(w):'')+'<details class="panel"><summary>'+text('採集紀錄','Collection log')+'</summary>'+snapshot.jobs.map(j=>'<p>'+h(time(j.started))+' · '+h(j.status)+' · '+h(j.message)+'</p>').join('')+'</details></div>';
+      '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr>'+[text('卡款 / 版本','Card / variant'),text('卡況 / 評級','Condition / grade'),text('最新成交參考','Latest reference'),text('較上次成交','vs prior sale date'),text('成交日期','Sale date'),text('下次檢查','Next check'),text('採集狀態','Collector status')].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+watches.map(x=>'<tr class="market-watch '+(x.id===selected?'selected':'')+'" data-watch="'+x.id+'" tabindex="0"><td><b>'+h(x.spec.name)+'</b><div class="meta">'+h(x.spec.edition)+'</div></td><td>'+h(groupName(x.spec.group))+'</td><td>'+usd(x.summary.current,x.summary.currency)+referenceSource(x.summary)+(x.summary.current==null&&x.pending_latest?'<div class="meta">'+text('議價或資料待核實','Amount or identity unverified')+'</div>':'')+'</td><td class="'+(x.summary.change>0?'pos':'neg')+'">'+percent(x.summary.change)+'</td><td>'+date(x.summary.current_date)+(x.summary.age_days!=null?'<div class="meta">'+x.summary.age_days+text(' 天前',' days ago')+'</div>':'')+'</td><td>'+h(snapshot.settings.daily?time(x.next_run):text('已暫停','Paused'))+'</td><td>'+collectionStatus(x)+'</td></tr>').join('')+'</tbody></table></div></section>'+(w?detail(w):'')+'<details class="panel"><summary>'+text('採集紀錄','Collection log')+'</summary>'+snapshot.jobs.map(j=>'<p>'+h(time(j.started))+' · '+h(j.status)+' · '+h(j.message)+'</p>').join('')+'</details></div>';
   }
   function detail(w){
     const s=w.summary,cfg=snapshot.settings;
@@ -186,13 +201,25 @@ const SlabMarket = (() => {
     }
     form.oninput=form.onchange=e=>{if(e.target.name==='card_language')languageEdited=true;validate()};
     const initial=validate();
-    if(!initial.length&&w.spec.identity_error)$('#error').textContent=legacyIdentityMessage(w.spec.identity_error,selected);
+    if(!initial.length&&w.spec.identity_error)$('#error').textContent=identityNotice(w.spec,w.spec.identity_error);
     form.onsubmit=async e=>{
       e.preventDefault();const issues=validate();
       if(issues.length){inputs.namedItem(issues[0].field)?.focus();return}
       const spec=draft();
-      try{await api('/identity',{id:w.id,english_name:spec.en,number:spec.number,edition:spec.edition,label:spec.label});closeModal();await refresh()}
-      catch(err){error(legacyIdentityMessage(err.message,inputs.card_language.value))}
+      try{await api('/identity',{id:w.id,english_name:spec.en,number:spec.number,edition:spec.edition,label:spec.label})}
+      catch(err){error(legacyIdentityMessage(err.message,inputs.card_language.value));return}
+      try{
+        const next=await refresh(true);
+        if(!form.isConnected)return;
+        const saved=next.watches.find(x=>x.id===w.id);
+        if(saved?.spec.identity_error){
+          const issues=langs.identityIssues(saved.spec);
+          error(issues.length?issues.map(i=>text(i.hk,i.en)).join(text("；"," ")):text("服務已接受儲存，但仍保留舊的缺項標記。請管理員更新行情服務，毋須重填。","Saved, but the service still retains an old missing-field flag. Ask the administrator to update the market service."));
+          return;
+        }
+        closeModal();
+      }
+      catch(err){if(form.isConnected)error(text('已儲存；未能讀取最新查詢狀態。','Saved; could not read the latest query status.')+' '+err.message)}
     };
   }
   async function sales(w){
@@ -218,7 +245,7 @@ const SlabMarket = (() => {
     const form=$('#market-price');const fill=()=>{const c=byId(form.stock.value);form.price.value=round(ref!=null?ref*(1+(Number(c.markup)||0)/100):c.price)};fill();form.stock.onchange=fill;
     form.onsubmit=async e=>{e.preventDefault();const v=Number(form.price.value);if(!Number.isFinite(v)||v<=0||v>99999999)return;try{const currentState=await api('');const currentWatch=currentState.watches.find(x=>x.id===w.id);if(!currentWatch||!currentWatch.spec.stock_ids.includes(form.stock.value)||currentWatch.summary.reference_key!==w.summary.reference_key)throw Error(text('參考價已變更，請重新核對','Reference changed; review again'));const c=byId(form.stock.value);reprice(c,round(v),'庫存成交行情 · 店主確認');c.marketReview={reference_key:w.summary.reference_key,shop_price:c.price};save();closeModal();render();toast(text('已更新店價與價簽','Shop price and label updated'))}catch(e){error(e.message)}};
   }
-  document.addEventListener('click',e=>{const b=e.target.closest('[data-market],[data-watch],[data-market-stock]');if(!b)return;if(b.dataset.marketStock){SlabMarket.open(b.dataset.marketStock);return}if(b.dataset.watch){selected=b.dataset.watch;render()}else run(b.dataset.market)});
+  document.addEventListener('click',e=>{const b=e.target.closest('[data-market],[data-watch],[data-market-stock]');if(!b)return;if(b.dataset.marketStock){SlabMarket.open(b.dataset.marketStock);return}if(b.dataset.identityWatch)selected=b.dataset.identityWatch;if(b.dataset.watch){selected=b.dataset.watch;render()}else run(b.dataset.market)});
   document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.marketStock){SlabMarket.open(e.target.dataset.marketStock);return}if(e.key==='Enter'&&e.target.dataset.watch){selected=e.target.dataset.watch;render()}});
   setInterval(async()=>{if(polling||document.hidden)return;polling=true;try{syncStock();await checkDay();await refresh()}finally{polling=false}},5000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkDay().then(refresh).catch(()=>{})}});
