@@ -1,5 +1,12 @@
 # SlabPilot Android
 
+Version 0.4.1 reads the printed card language at scan time and displays an editable language choice. Language remains part of the inventory edition for older clients. Both the recognition Worker and the shared inventory Worker need the corresponding release for end-to-end language-aware prices. The desktop collector uses the same vocabulary. A comparable needs matching sale-language evidence, including the script for Chinese; uncertain sales remain pending.
+
+To publish the shared matcher from the repository root using the account that owns the shared store:
+
+    python android/prepare.py
+    npx wrangler deploy --config android/recognition/sync.wrangler.toml
+
 Version 0.4.0 connects inventory and market screens to the authenticated shared store at https://slabpilot-sync.shawn-0318.workers.dev. The cloud service is deployed; first real-inventory migration and physical-device acceptance remain pending. Per-card versions reject conflicting edits, preserve local drafts offline and retain a backup on first connection. Fanatics runs daily in the cloud. eBay collection still needs the computer and Edge, and its pause state propagates to the shared service. Recognition retains its separate service address and token.
 
 Build from the repository root with `python android/build.py`, using JDK 17 through `JAVA_HOME` and an installed Android SDK. The script selects installed build tools/platform, prepares the shared WebView assets, and writes artifacts to `android/build/`.

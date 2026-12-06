@@ -17,7 +17,7 @@ def entry(grade='PSA 9',kind='psa',ident='new-scan-venusaur'):
 def record(ident='WEEKLY1234567',price='100.00',date='2026-03-01T20:00:00.000 PST',grade=9,title=None,**changes):
     return dict(id=ident,title=title or f'1999 Pokemon Base Set Shadowless 1st Edition Holo Venusaur #15 PSA {grade}',
                 purchasePrice=price,soldDate=date,grade=grade,gradingService='PSA',auctionType='WEEKLY',
-                category='Pokémon',isComplete=True,paymentStatus='Paid',listingUuid='11111111-2222-3333-4444-555555555555',purchasedQuantity=0,**changes)
+                category='Pokémon (English)',isComplete=True,paymentStatus='Paid',listingUuid='11111111-2222-3333-4444-555555555555',purchasedQuantity=0,**changes)
 
 
 def page(rows,number=0,total=None):
@@ -126,9 +126,19 @@ class AutoHistory(unittest.TestCase):
         self.assertEqual(w['history']['total'],0);self.assertFalse(self.market.snapshot()['guard']['paused'])
         with self.assertRaises(ValueError):read_page(json.loads(page([],total=10)),0)
 
+    def test_german_and_chinese_comparables(self):
+        for lang,wrong in [('German','English'),('Traditional Chinese','Simplified Chinese')]:
+            spec=inventory_spec(dict(id='cgc-123',name='Pikachu',no='79/110',edition='2006 EX Holon Phantoms · '+lang,kind='cgc',grade='CGC 10',designation='Pristine'))
+            self.assertNotIn('identity_error',spec)
+            sale={**record(),'title':'2006 EX Holon Phantoms Pikachu 79/110 CGC 10 Pristine','grade':10,'gradingService':'CGC'}
+            for category,status in [(lang,'included'),(wrong,'excluded'),('','review')]:
+                self.assertEqual(normalize_sale({**sale,'category':category},spec)['status'],status)
+            self.assertEqual(normalize_sale({**sale,'title':sale['title']+' '+wrong,'category':lang},spec)['status'],'excluded')
+
     def test_timezone_and_unknown_modern_language_require_evidence(self):
         spec=inventory_spec(dict(id='modern',name='Gengar',no='157/162',edition='Temporal Forces English',kind='psa',grade='PSA 9'))
         r=record(title='2024 Pokemon Temporal Forces Gengar 157/162 PSA 9',date='2026-03-01T20:00:00.000 PST')
+        r['category']='Pokémon'
         row=normalize_sale(r,spec);self.assertEqual(row['sold_at'],'2026-03-02T04:00:00+00:00');self.assertEqual(row['status'],'review')
         r['category']='Pokémon (English)';self.assertEqual(normalize_sale(r,spec)['status'],'included')
 

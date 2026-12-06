@@ -144,7 +144,9 @@ async function recognizeCardImage(canvas,destination,session,config,uploaded=fal
           status.textContent=scanFailure(502,"model_output");return;
         }
         if(session!==cameraSession)return;
-        stopCamera();confirmRealCard(result,barcode,photo,destination,thumb,restart,uploaded);
+        const langs=await loadCardLanguages();
+        if(session!==cameraSession)return;
+        stopCamera();confirmRealCard(result,barcode,photo,destination,thumb,restart,uploaded,langs);
       }catch{
         if(session!==cameraSession)return;
         status.textContent=controller.signal.aborted?scanFailure(504,""):
@@ -160,23 +162,26 @@ async function recognizeCardImage(canvas,destination,session,config,uploaded=fal
     status.textContent=dual("Could not prepare this photo. Try another image.","未能處理相片，請換一張再試。");
   }
 }
-function confirmRealCard(result,barcode,photo,destination,thumb,restart,uploaded){
+function confirmRealCard(result,barcode,photo,destination,thumb,restart,uploaded,langs){
+  const detected=langs.one(result.language)||langs.one(result.edition);
   const stock=destination==="stock";
   const modelCert=String(result.cert||"");
   const kind=result.kind,raw=kind==="raw",company=kind.toUpperCase();
   const mismatch=!raw&&barcode&&modelCert&&barcode!==modelCert;
-  const fields=[["name","Card name","卡名",result.name],["cardNumber","Card number","卡牌編號",result.cardNumber],["edition","Set, variant and language","系列、版本及語言",result.edition]];
+  const fields=[["name","Card name","卡名",result.name],["cardNumber","Card number","卡牌編號",result.cardNumber],["edition","Set and variant","系列及版本",detected?langs.strip(result.edition):result.edition]];
   if(!raw)fields.unshift(["cert",company+" certificate",company+" 證書號",modelCert||barcode],["grade",company+" grade",company+" 評級",String(result.grade||"").replace(/^(PSA|CGC)\s*/i,"")]);
   const extra=raw?'<label>'+dual("Condition","店員評估卡況")+'<select required class="field" id="raw-condition"><option value="">'+dual("Select condition","請選擇卡況")+'</option>'+[["NM","Near mint","近全新"],["LP","Lightly played","輕微使用"],["MP","Moderately played","中度使用"],["HP","Heavily played","明顯磨損"],["DMG","Damaged","損壞"]].map(([v,en,hk])=>'<option value="'+v+'">'+v+' · '+dual(en,hk)+'</option>').join("")+'</select></label>':kind==="cgc"?'<label>'+dual("Label designation (if printed)","盒標等級標記（如有）")+'<input id="designation" class="field" maxlength="50" value="'+esc(result.designation||"")+'"></label>':"";
   const controls=fields.map(([key,en,hk,value])=>'<label>'+dual(en,hk)+'<input class="field" required maxlength="180" id="draft-'+key+'" value="'+esc(String(value||""))+'"></label>').join("");
   const inventoryFields=stock?'<label>'+dual("Display slot","櫃位")+'<input required maxlength="24" class="field" id="draft-slot"></label><label>'+dual("Shop price (HK$)","店舖售價（港元）")+'<input required type="number" min="0.01" max="99999999" step="0.01" class="field" id="draft-price"></label>':"";
   const conflict=mismatch?'<p class="err">'+dual("Barcode and printed cert differ. Verify both against the photo.","條碼與標籤辨識結果不同，請核對照片。")+' '+esc(barcode)+' / '+esc(modelCert)+'</p>':"";
-  modal((raw?dual("Confirm raw card","確認裸卡資料"):dual("Confirm "+company+" slab","確認 "+company+" 鑑定卡")),'<details><summary>'+dual("View photo","查看原相")+'</summary><img style="width:100%" src="'+photo+'"></details>'+conflict+'<form id="scan-draft">'+controls+extra+inventoryFields+'<div class="actions"><button type="button" class="btn" id="retake">'+(uploaded?dual("Choose another photo","另選圖片"):dual("Retake","重拍"))+'</button><button class="btn primary">'+(stock?dual("Confirm inventory entry","確認入庫"):uploaded?dual("Add and choose next","加入並選下一張"):dual("Add and scan next","確認加入，掃下一張"))+'</button></div></form>',"scanDraft");
+  modal((raw?dual("Confirm raw card","確認裸卡資料"):dual("Confirm "+company+" slab","確認 "+company+" 鑑定卡")),'<details><summary>'+dual("View photo","查看原相")+'</summary><img style="width:100%" src="'+photo+'"></details>'+conflict+'<form id="scan-draft">'+controls+cardLanguageSelect(langs,detected)+extra+inventoryFields+'<div class="actions"><button type="button" class="btn" id="retake">'+(uploaded?dual("Choose another photo","另選圖片"):dual("Retake","重拍"))+'</button><button class="btn primary">'+(stock?dual("Confirm inventory entry","確認入庫"):uploaded?dual("Add and choose next","加入並選下一張"):dual("Add and scan next","確認加入，掃下一張"))+'</button></div></form>',"scanDraft");
   $("#retake").onclick=restart;
   $("#scan-draft").onsubmit=e=>{
     e.preventDefault();
     const card={source:"scan",kind,reference:null,cert:""};
     for(const [key] of fields){card[key]=$("#draft-"+key).value.trim();if(!card[key])return error(dual("Complete all fields.","請填妥所有欄位。"))}
+    const picked=$("#scan-draft").elements.card_language.value;
+    card.edition=[langs.strip(card.edition),picked].filter(Boolean).join(" · ");
     if(raw){
       card.condition=$("#raw-condition").value;
       if(!card.condition)return error(dual("Select condition.","請選擇卡況。"));

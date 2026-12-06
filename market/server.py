@@ -16,7 +16,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit, urlencode
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from market.core import CARDS, GROUPS, UTC, SoldHTML, normalize, search_url, summarize, iso, classify, infer_group, diagnostics, identity_match
+from market.core import CARDS, GROUPS, UTC, SoldHTML, normalize, search_url, summarize, iso, classify, infer_group, diagnostics, identity_match, language_compatible
+from market.languages import language, strip_language
 from market.fanatics import search_url as history_url, read_page as history_page, normalize_sale, query_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,11 +52,11 @@ def inventory_spec(item):
     name=str(item.get("name", "")).strip()[:180]
     number=str(item.get("no") or item.get("cardNumber") or "").strip()[:60]
     edition=str(item.get("edition") or "").strip()[:300]
-    known=next((c for c in CARDS if c["id"]==ident), None)
+    known=next((c for c in CARDS if c["id"]==ident and (not edition or language(edition)=="English")), None)
     if not known:
         # Only resolve known identities when their complete edition agrees.
         for c in CARDS:
-            if (c["en"].lower() in name.lower() or c["name"] in name) and number.lstrip("0").split("/")[0] == c["number"].lstrip("0") and re.search(r"english|英文|英版",edition,re.I):
+            if (c["en"].lower() in name.lower() or c["name"] in name) and number.lstrip("0").split("/")[0] == c["number"].lstrip("0") and language(edition)=="English":
                 if c["id"]=="pikachu" and re.search(r"felt|gogh|灰毡|梵高", name+edition, re.I): known=c
                 elif re.search(r"1st|first|初版", edition, re.I) and re.search(r"base set", edition, re.I): known=c
     if known:
@@ -63,15 +64,15 @@ def inventory_spec(item):
     else:
         english=re.sub(r"[^A-Za-z0-9 .'-]", " ", name).strip()
         normalized_number=number.lstrip("#").strip()
-        words=re.findall(r"[A-Za-z0-9]+", edition.lower())
+        words=re.findall(r"[A-Za-z0-9]+", strip_language(edition).lower())
         tokens=[re.escape(w) for w in english.lower().split() if len(w)>2]
         numeric=re.fullmatch(r'(\d+)/(\d+)',normalized_number)
         if numeric:tokens.append(r'(?<!\d)0*'+str(int(numeric[1]))+r'(?:\s*/\s*0*'+str(int(numeric[2]))+r')?(?!\d)')
         elif normalized_number:tokens.append(r"(?<!\d)"+re.escape(normalized_number.lower())+r"(?!\d)")
         tokens += [r"\b"+re.escape(w)+r"\b" for w in words if w not in ("english", "eng", "pokemon", "pok", "mon", "holo")]
         spec=dict(name=name, en=english, number=number, edition=edition, query=" ".join(filter(None,[english,number,edition])), tokens=tokens)
-        if not english or not number or not edition or not re.search(r"english|英文|英版", edition, re.I):
-            spec["identity_error"]="请补全英文卡名、卡号、系列、版本与语言后再启用跟踪。第一版采集英文版宝可梦卡。"
+        if not english or not number or not strip_language(edition):spec["identity_error"]="請核對卡名、卡號及版本"
+        if not language(edition):spec["identity_error"]="請確認卡面語言"
         if english and re.search(r'\bbase set\b',edition,re.I) and re.search(r'\b(?:1st|first)[ -]*edition\b',edition,re.I) and re.search(r'\benglish\b',edition,re.I) and re.fullmatch(r'\d+(?:/102)?',number):
             spec['catalog_id']='base1-'+english.lower().replace(' ','-')+'-1st-en'
             spec['query']=english+' base set 1st edition'
@@ -151,8 +152,9 @@ class Market:
                 elif spec.get('en') and spec.get('group'):
                     group=spec['group']
                     rebuilt=inventory_spec(dict(id='rule-refresh',name=spec['en'],no=spec['number'],edition=spec['edition'],kind='raw' if group.startswith('raw-') else group.split('-')[0].lower(),grade=group.replace('-',' '),condition=group[4:] if group.startswith('raw-') else '',designation=spec.get('label')))
-                    for field in ('tokens','query','catalog_id'):
+                    for field in ('tokens','query','catalog_id','identity_error'):
                         if field in rebuilt:spec[field]=rebuilt[field]
+                        else:spec.pop(field,None)
                     db.execute('UPDATE watches SET spec=? WHERE id=?',(json.dumps(spec,ensure_ascii=False),watch['id']))
                 for record in db.execute("SELECT item,sold,data FROM sales WHERE watch=?",(watch['id'],)).fetchall():
                     row=json.loads(record['data'])
@@ -211,8 +213,8 @@ class Market:
         edition=str(data.get("edition", "")).strip()
         if not re.fullmatch(r"[A-Za-z0-9 .'-]{2,120}",name) or not re.fullmatch(r"[A-Za-z0-9/ -]{1,40}",number):
             raise ValueError("请填写英文卡名和有效卡号")
-        if not 5<len(edition)<=180 or not re.search(r"\benglish\b",edition,re.I):
-            raise ValueError("请填写完整英文系列、版本及 English 语言标记")
+        if not 5<len(edition)<=180 or not language(edition):
+            raise ValueError("請確認系列、版本及卡面語言")
         with self.lock,self.db() as db:
             if ident in self.busy:raise ValueError("采集中，请完成后再修改匹配资料")
             watch=db.execute("SELECT spec FROM watches WHERE id=?",(ident,)).fetchone()
@@ -415,6 +417,9 @@ class Market:
                 if row["id"]!=sale_id: continue
                 if action not in ("include","exclude"): raise ValueError("操作无效")
                 if action=="include":
+                    watch=db.execute("SELECT spec FROM watches WHERE id=?",(ident,)).fetchone()
+                    valid,reason=language_compatible(row,json.loads(watch[0]))
+                    if not valid:raise ValueError(reason)
                     if row.get("price_basis")=="displayed_conversion":raise ValueError("页面换算价不能直接确认为原币成交，请另行导入核实后的 USD 金额")
                     if group not in GROUPS or group=="raw-unknown": raise ValueError("请先确认卡况或评级")
                     if group.startswith("CGC-") and label not in ("pristine","gem-mint","legacy-perfect","legacy-gem-mint"): raise ValueError("请确认 CGC 标签体系")

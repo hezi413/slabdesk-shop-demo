@@ -11,7 +11,7 @@ const item=(id='venusaur',grade='PSA 9')=>({id,name:'Venusaur',no:'15/102',editi
 const req=(path,body)=>new Request('https://shop.test/v1/shop'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
 const change=(card,baseVersion=0)=>({id:card.id,item:card,baseVersion});
 async function save(shop,changes,id=crypto.randomUUID()){const r=await shop.fetch(req('/inventory/changes',{changes,mutationId:id}));return {status:r.status,data:await r.json()};}
-const sold=(id='WEEKLY1234567',price='100',date='2026-01-01T12:00:00.000 PST')=>({id,title:'1999 Pokemon Base Set 1st Edition Venusaur #15 PSA 9',purchasePrice:price,soldDate:date,auctionType:'WEEKLY',gradingService:'PSA',grade:9,category:'Pok茅mon',isComplete:true,paymentStatus:'Paid',purchasedQuantity:0});
+const sold=(id='WEEKLY1234567',price='100',date='2026-01-01T12:00:00.000 PST')=>({id,title:'1999 Pokemon Base Set 1st Edition Venusaur #15 PSA 9',purchasePrice:price,soldDate:date,auctionType:'WEEKLY',gradingService:'PSA',grade:9,category:'Pokémon (English)',isComplete:true,paymentStatus:'Paid',purchasedQuantity:0});
 test('same shop data is shared, per-card conflicts cannot overwrite inventory, requests are idempotent',async()=>{
  const s=new Shop(context(),{});const mutation=crypto.randomUUID(),a=await save(s,[change(item('a'))],mutation);assert.equal(a.status,200);
  assert.deepEqual(await save(s,[change(item('a'))],mutation),a);
@@ -54,4 +54,17 @@ test('cloud endpoints require shop auth and approved origins; recognition stays 
  assert.equal((await worker.fetch(new Request(request,{headers:{Origin:'https://evil.test',Authorization:'Bearer secret'}}),{SHOP_SCAN_TOKEN:'secret',SHOP:{}})).status,403);
  let calls=0;const env={SHOP_SCAN_TOKEN:'secret',SHOP:{idFromName:n=>n,get:()=>({fetch:async()=>{calls++;return Response.json({revision:1,items:[]})}})}};
  const good=await worker.fetch(new Request(request,{headers:{Origin:'https://slabpilot.invalid',Authorization:'Bearer secret'}}),env);assert.equal(good.status,200);assert.equal(calls,1);assert.equal(good.headers.get('Access-Control-Allow-Origin'),'https://slabpilot.invalid');
+});
+
+test('Holon Phantoms language is checked against independent sale evidence',async()=>{
+ const spec=await identity({id:'cgc-123',kind:'cgc',grade:'CGC 10',designation:'Pristine',name:'Pikachu',no:'79/110',edition:'2006 EX Holon Phantoms · German'});
+ assert.equal(spec.identity_error,undefined);
+ const sale={...sold(),title:'2006 EX Holon Phantoms Pikachu 79/110 CGC 10 Pristine',gradingService:'CGC',grade:10};
+ for(const [category,status] of [['German','included'],['English','excluded'],['','review'],['Japanese','excluded']]){
+  assert.equal(normalize({...sale,category},spec).status,status);
+ }
+ assert.equal(normalize({...sale,title:sale.title+' English',category:'German'},spec).status,'excluded');
+ const tc=await identity({...item(),id:'tc',edition:'Base Set · Traditional Chinese'});
+ assert.equal(tc.language,'Traditional Chinese');
+ assert.notEqual(tc.id,(await identity({...item(),id:'sc',edition:'Base Set · Simplified Chinese'})).id);
 });

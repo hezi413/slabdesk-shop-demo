@@ -1,4 +1,4 @@
-import {identity,normalize,historyUrl,summarize,classify,inferGroup,nextDay,shopStart} from './market-core.mjs';
+import {identity,normalize,historyUrl,summarize,classify,languageMismatch,inferGroup,nextDay,shopStart} from './market-core.mjs';
 const response=(status,data)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}});
 const parse=value=>JSON.parse(value);
 const fields=['id','name','no','cardNumber','edition','kind','grade','condition','designation','cert','uid','source','thumb','loc','price','shown','markup','mode','status','pending','history','marketReview'];
@@ -24,6 +24,26 @@ export class Shop {
     'CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,watch TEXT,started REAL,finished REAL,status TEXT,message TEXT)',
     'CREATE TABLE IF NOT EXISTS mutations(id TEXT PRIMARY KEY,result TEXT,created REAL)',
     'CREATE TABLE IF NOT EXISTS requests(watch TEXT PRIMARY KEY,created REAL)'])this.sql.exec(statement);
+   if(!this.get('language_rules_v1',false)){
+    for(const watch of this.all('SELECT id,spec FROM watches')){
+     const spec=parse(watch.spec),group=spec.group;
+     const fresh=await identity({id:'language-update',name:spec.en,no:spec.number,edition:spec.edition,
+      kind:group.startsWith('raw-')?'raw':group.split('-')[0].toLowerCase(),
+      condition:group.slice(4),grade:group.replace('-',' '),designation:spec.label});
+     const oldError=spec.identity_error;
+     delete spec.identity_error;
+     if(fresh.identity_error)spec.identity_error=fresh.identity_error;
+     spec.language=fresh.language;
+     this.sql.exec('UPDATE watches SET spec=?,next_run=CASE WHEN ? THEN 0 ELSE next_run END WHERE id=?',
+      JSON.stringify(spec),oldError&&!spec.identity_error?1:0,watch.id);
+     for(const row of this.rows(watch.id)){
+      if(row.reason==='店主人工核对')continue;
+      [row.status,row.reason]=classify(row,spec);
+      this.sql.exec('UPDATE sales SET data=? WHERE watch=? AND item=? AND sold=?',JSON.stringify(row),watch.id,row.item_id,row.sold_at);
+     }
+    }
+    this.set('language_rules_v1',true);
+   }
    if(this.all("SELECT id FROM jobs WHERE status='running'").length){this.set('guard',{...this.get('guard',{}),paused:true,reason:'云端任务中断，需人工检查后恢复'});this.sql.exec("UPDATE jobs SET status='error',finished=?,message='任务中断，已保护性暂停' WHERE status='running'",Date.now());}
   });
  }
@@ -111,7 +131,8 @@ export class Shop {
      let row;
      if(r.row.source==='fanatics-history'){
       const saved=r.row,kind=saved.auction_type||'WEEKLY';
-      row=normalize({id:saved.item_id.replace(/^fanatics:/,''),title:saved.title,purchasePrice:saved.amount,soldDate:saved.sold_at,auctionType:kind,gradingService:saved.group?.split('-')[0],grade:saved.group?.startsWith('raw-')?null:Number(saved.group?.split('-')[1]),category:saved.language==='English'?'Pokémon (English)':'Pokémon',isComplete:saved.completed,paymentStatus:saved.payment_status,purchasedQuantity:saved.source_quantity,serial:saved.certificate,listingUuid:saved.url?.match(/\/([0-9a-f-]{36})$/)?.[1]},parse(w.spec));
+      row=normalize({id:saved.item_id.replace(/^fanatics:/,''),title:saved.title,purchasePrice:saved.amount,soldDate:saved.sold_at,auctionType:kind,gradingService:saved.group?.split('-')[0],grade:saved.group?.startsWith('raw-')?null:Number(saved.group?.split('-')[1]),category:saved.category??(parse(w.spec).catalog_id?.startsWith('base1-')?'':saved.language??''),isComplete:saved.completed,paymentStatus:saved.payment_status,purchasedQuantity:saved.source_quantity,serial:saved.certificate,listingUuid:saved.url?.match(/\/([0-9a-f-]{36})$/)?.[1]},parse(w.spec));
+      if(saved.foreign_language){row.foreign_language=true;[row.status,row.reason]=classify(row,parse(w.spec));}
       row.captured_at=saved.captured_at;row.provenance_note='从电脑已自动采集的官方历史记录同步；'+row.provenance_note;
      }else row=this.ebay(r.row,parse(w.spec));
      const old=this.all('SELECT data FROM sales WHERE watch=? AND item=? AND sold=?',r.watch,row.item_id,row.sold_at)[0];if(old&&parse(old.data).reason==='店主人工核对')continue;this.sql.exec('INSERT OR REPLACE INTO sales VALUES(?,?,?,?)',r.watch,row.item_id,row.sold_at,JSON.stringify(row));}catch{}}
@@ -125,8 +146,8 @@ export class Shop {
    if(path==='/market/resume'){this.set('guard',{...this.guard(),paused:false,reason:''});this.set('resume_at',Date.now());this.sql.exec("UPDATE watches SET next_run=?,status='pending' WHERE active=1 AND status='error'",Date.now());}
    else if(path==='/market/settings'){const old=this.config(),rate=body.usd_hkd;if(rate!=null&&(!Number.isFinite(rate)||rate<=1||rate>=20))throw Error('汇率无效');this.set('settings',{...old,daily:body.daily===true,history_enabled:body.history_enabled!==false,usd_hkd:rate??null});}
    else if(['/market/history','/market/collect'].includes(path)){if(!this.all('SELECT id FROM watches WHERE id=? AND active=1',body.id).length)throw Error('库存任务不存在');if(path.endsWith('/collect'))this.sql.exec('INSERT OR REPLACE INTO requests VALUES(?,?)',body.id,Date.now());else this.sql.exec("UPDATE watches SET next_run=0,cursor=0,status='pending',message='历史查询已排队' WHERE id=?",body.id);}
-   else if(path==='/market/identity'){const old=this.all('SELECT spec FROM watches WHERE id=?',body.id)[0];if(!old)throw Error('任务不存在');const spec=parse(old.spec),newSpec=await identity({id:'identity-edit',name:body.english_name,no:body.number,edition:body.edition,kind:spec.group.startsWith('raw-')?'raw':spec.group.split('-')[0].toLowerCase(),grade:spec.group.replace('-',' '),condition:spec.group.slice(4),designation:body.label});if(newSpec.identity_error)throw Error(newSpec.identity_error);Object.assign(spec,newSpec,{id:body.id,name:spec.name,identity_override:true});this.sql.exec('UPDATE watches SET spec=?,next_run=0,cursor=0 WHERE id=?',JSON.stringify(spec),body.id);for(const row of this.rows(body.id)){[row.status,row.reason]=classify(row,spec);this.sql.exec('UPDATE sales SET data=? WHERE watch=? AND item=? AND sold=?',JSON.stringify(row),body.id,row.item_id,row.sold_at);}}
-   else if(path==='/market/review'){const found=this.rows(body.id).find(r=>r.id===body.sale_id);if(!found||!['include','exclude'].includes(body.action))throw Error('成交不存在');if(body.action==='include'&&found.price_basis==='displayed_conversion')throw Error('换算展示价不能当作原币成交确认');Object.assign(found,{status:body.action==='include'?'included':'excluded',reason:'店主人工核对'});this.sql.exec('UPDATE sales SET data=? WHERE watch=? AND item=? AND sold=?',JSON.stringify(found),body.id,found.item_id,found.sold_at);}
+   else if(path==='/market/identity'){const old=this.all('SELECT spec FROM watches WHERE id=?',body.id)[0];if(!old)throw Error('任务不存在');const spec=parse(old.spec),newSpec=await identity({id:'identity-edit',name:body.english_name,no:body.number,edition:body.edition,kind:spec.group.startsWith('raw-')?'raw':spec.group.split('-')[0].toLowerCase(),grade:spec.group.replace('-',' '),condition:spec.group.slice(4),designation:body.label});if(newSpec.identity_error)throw Error(newSpec.identity_error);delete spec.identity_error;delete spec.catalog_id;Object.assign(spec,newSpec,{id:body.id,name:spec.name,identity_override:true});this.sql.exec('UPDATE watches SET spec=?,next_run=0,cursor=0 WHERE id=?',JSON.stringify(spec),body.id);for(const row of this.rows(body.id)){[row.status,row.reason]=classify(row,spec);this.sql.exec('UPDATE sales SET data=? WHERE watch=? AND item=? AND sold=?',JSON.stringify(row),body.id,row.item_id,row.sold_at);}}
+   else if(path==='/market/review'){const found=this.rows(body.id).find(r=>r.id===body.sale_id);if(!found||!['include','exclude'].includes(body.action))throw Error('成交不存在');if(body.action==='include'){const w=this.all('SELECT spec FROM watches WHERE id=?',body.id)[0];const mismatch=languageMismatch(found,parse(w.spec));if(mismatch)throw Error(mismatch);}if(body.action==='include'&&found.price_basis==='displayed_conversion')throw Error('换算展示价不能当作原币成交确认');Object.assign(found,{status:body.action==='include'?'included':'excluded',reason:'店主人工核对'});this.sql.exec('UPDATE sales SET data=? WHERE watch=? AND item=? AND sold=?',JSON.stringify(found),body.id,found.item_id,found.sold_at);}
    else return response(404,{error:'该操作仍需在电脑本地服务执行'});
    await this.schedule();return response(200,{ok:true});
   }catch(e){return response(400,{error:'invalid',message:String(e.message).slice(0,250)});}

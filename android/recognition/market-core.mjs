@@ -1,3 +1,4 @@
+import {languages} from './languages.mjs';
 // Shared-store matching. No prices are seeded here. Only public source records are normalized.
 export const BASE='https://sales-history-api.services.fanaticscollect.com/api/v1/pub/sales';
 const catalog=[
@@ -11,15 +12,17 @@ export const shopStart=t=>Math.floor((t+28800000)/86400000)*86400000-28800000;
 export const nextDay=t=>shopStart(t)+86400000;
 export async function identity(item){
  let name=String(item.name||''),number=String(item.no||item.cardNumber||''),edition=String(item.edition||'');
- const known=catalog.find(c=>c[0]===item.id)||catalog.find(c=>(name.toLowerCase().includes(c[2].toLowerCase())||name.includes(c[1]))&&number.replace(/^0+/,'').split('/')[0]===c[3].replace(/^0+/,'')&&/English|英文|英版/i.test(edition)&&(c[0]==='pikachu'?/felt|gogh|梵高|灰毡/i.test(name+edition):/base set/i.test(edition)&&/1st|first|初版/i.test(edition)));
+ const known=catalog.find(c=>c[0]===item.id&&(!edition||languages.one(edition)==='English'))||catalog.find(c=>(name.toLowerCase().includes(c[2].toLowerCase())||name.includes(c[1]))&&number.replace(/^0+/,'').split('/')[0]===c[3].replace(/^0+/,'')&&languages.one(edition)==='English'&&(c[0]==='pikachu'?/felt|gogh|梵高|灰毡/i.test(name+edition):/base set/i.test(edition)&&/1st|first|初版/i.test(edition)));
  let spec=known?{name:known[1],en:known[2],number:known[3],edition:known[4],query:known[5]}:{name,en:name.replace(/[^A-Za-z0-9 .'-]/g,' ').trim(),number,edition};
  const raw=item.kind==='raw';
  spec.group=raw?'raw-'+(item.condition||item.grade):String(item.grade||'').replace(/ /g,'-');
  spec.label=item.kind==='cgc'?({'gem mint':'gem-mint','pristine':'pristine','perfect':'legacy-perfect'}[String(item.designation||'').toLowerCase()]||String(item.designation||'').toLowerCase()):'';
  if(!/^raw-(NM|LP|MP|HP|DMG)$|^(PSA|CGC)-(10|[1-9](?:\.5)?)$/.test(spec.group))spec.identity_error='请核对评级或裸卡卡况';
- if(!spec.en||!spec.number||!spec.edition||!/English|英文|英版/i.test(spec.edition))spec.identity_error='请补全英文卡名、卡号、系列、版本与语言';
+ spec.language=languages.one(spec.edition);
+ if(!spec.en||!spec.number||!languages.strip(spec.edition))spec.identity_error='請核對卡名、卡號及版本';
+ if(!spec.language)spec.identity_error='請確認卡面語言';
  if(spec.group.startsWith('CGC-')&&!['pristine','gem-mint','legacy-perfect','legacy-gem-mint'].includes(spec.label))spec.identity_error='请核对 CGC 标签体系';
- if(/base set/i.test(spec.edition)&&/1st|first|初版/i.test(spec.edition))spec.catalog_id='base1-'+spec.en.toLowerCase().replace(/ /g,'-')+'-1st-en';
+ if(spec.language==='English'&&/base set/i.test(spec.edition)&&/1st|first|初版/i.test(spec.edition))spec.catalog_id='base1-'+spec.en.toLowerCase().replace(/ /g,'-')+'-1st-en';
  spec.query=spec.query||(spec.catalog_id?spec.en+' base set 1st edition':[spec.en,spec.number,spec.edition].join(' '));
  if(!raw)spec.query+=' '+spec.group.replace('-',' ')+(spec.label?' '+spec.label.replace(/-/g,' '):'');
  const json='['+[spec.en.toLowerCase(),spec.number.toLowerCase(),spec.edition.toLowerCase(),spec.group,spec.label].map(x=>JSON.stringify(x)).join(', ')+']';
@@ -35,9 +38,21 @@ export function inferGroup(title){
  for(const [code,re] of [['DMG',/damaged|\bDMG\b/i],['HP',/heav(?:y|ily) played|\bHP\b/i],['MP',/moderately played|\bMP\b/i],['LP',/light(?:ly)? played|\bLP\b/i],['NM',/near mint|\bNM\b/i]])if(re.test(title))return 'raw-'+code;
  return 'raw-unknown';
 }
+function saleLanguages(row,spec){
+ const legacyYear=row.source==='fanatics-history'&&row.category==null&&spec.catalog_id?.startsWith('base1-');
+ return languages.detect([row.title,legacyYear?'':row.language,row.category].filter(Boolean).join(' '));
+}
+export function languageMismatch(row,spec){
+ const target=languages.one(spec.edition);
+ const stated=saleLanguages(row,spec);
+ if(!target||stated.some(l=>l!==target)||row.foreign_language)return '卡牌語言不符或來源語言矛盾';
+ if(target!=='Japanese'&&/[\u3040-\u30ff]/.test(row.title))return '請核對日文標記';
+ return null;
+}
 export function match(row,spec){
  const t=row.title.toLowerCase();
- if(/\b(lot|bundle|proxy|replica|reprint|fake|digital|jumbo|oversized|metal|custom|signed|autograph|pack|japanese|japan|jp|jpn|german|french|italian|spanish|portuguese|russian|thai|korean|chinese|dutch)\b|[\u3040-\u30ff]|\b(?:[2-9]|\d{2,})\s*(?:cards|pcs)\b|\bx[2-9]\b/.test(t))return '组合、其他语言或非目标商品';
+ if(/\b(lot|bundle|proxy|replica|reprint|fake|digital|jumbo|oversized|metal|custom|signed|autograph|pack)\b|\b(?:[2-9]|\d{2,})\s*(?:cards|pcs)\b|\bx[2-9]\b/.test(t))return '组合、其他语言或非目标商品';
+ const badLanguage=languageMismatch(row,spec);if(badLanguage)return badLanguage;
  if(row.group!==spec.group)return '卡况或评级分数不匹配';
  if(spec.label&&row.label!==spec.label)return 'CGC 标签体系不匹配';
  const n=String(spec.number).replace(/^#/,'').toLowerCase(),fraction=n.match(/^(\d+)\/(\d+)$/);
@@ -53,7 +68,7 @@ export function match(row,spec){
   const pattern=fraction?'(?<!\\d)0*'+Number(fraction[1])+'(?:\\s*/\\s*0*'+Number(fraction[2])+')?(?!\\d)':'(?<!\\d)'+escape(n)+'(?!\\d)';
   if(!new RegExp(pattern).test(t))return '卡号不匹配';
   if(fraction&&[...t.matchAll(/\b(\d+)\s*\/\s*(\d+)\b/g)].some(m=>Number(m[1])!==Number(fraction[1])||Number(m[2])!==Number(fraction[2])))return '卡号分母不匹配';
-  if(!spec.edition.toLowerCase().match(/[a-z0-9]+/g)?.filter(w=>!['english','eng','pokemon','pok','mon','holo'].includes(w)).every(w=>new RegExp('\\b'+escape(w)+'\\b').test(t)))return '系列或版本不匹配';
+  if(!languages.strip(spec.edition).toLowerCase().match(/[a-z0-9]+/g)?.filter(w=>!['english','eng','pokemon','pok','mon','holo'].includes(w)).every(w=>new RegExp('\\b'+escape(w)+'\\b').test(t)))return '系列或版本不匹配';
  }
  for(const re of [/reverse/,/non[- ]?holo/,/unlimited/,/2nd edition/,/legendary collection/,/evolutions/,/base set 2/,/celebrations/])if(re.test(t)&&!re.test(spec.edition.toLowerCase()))return '闪卡或发行版本不匹配';
  return null;
@@ -64,13 +79,14 @@ export function classify(row,spec){
  if(row.best_offer)return ['review','议价金额未公开'];
  if(row.source==='fanatics-history'&&(row.payment_status!=='Paid'||!row.completed))return ['review','未确认已付款'];
  if(row.group==='raw-unknown')return ['review','裸卡卡况未确认'];
- if(row.language!=='English'&&!/\b(english|eng|en)\b/i.test(row.title))return ['review','英文版需人工核对'];
+ if(!saleLanguages(row,spec).length)return ['review','成交語言待確認'];
  if(row.source==='fanatics-history')return ['included','官方公开历史成交，来源标记已付款'];
  const evidence=row.evidence_version>=2&&!row.best_offer&&(row.sale_format==='fixed'||row.sale_format==='auction'&&row.bids>0);
  return evidence?['included','eBay 已结束成交参考；付款未核实']:['review','成交金额或方式待核实'];
 }
 export function historyUrl(spec,page=0){
  let q=spec.query.replace(/\s+(PSA|CGC)\s+\d+(?:\.\d+)?(?:\s+(?:pristine|gem mint|legacy perfect|legacy gem mint))?$/i,'').replace(/\b(\d+)\s*\/\s*\d+\b/g,'$1').replace(/\b(English|ENG)\b|[·]/ig,' ').trim();
+ q=languages.strip(q);
  if(!spec.group.startsWith('raw-'))q+=' '+spec.group.replace('-',' ');
  const params=new URLSearchParams({title:q,page:String(page),size:'50',sort:'soldDate,desc'});
  if(!spec.group.startsWith('raw-'))params.set('gradingService',spec.group.split('-')[0]);
@@ -86,12 +102,13 @@ export function normalize(item,spec,now=Date.now()){
  if(['PSA','CGC'].includes(item.gradingService)&&item.grade!=null){const api=item.gradingService+'-'+Number(item.grade);conflict=group!=null&&group!==api;group=api;}
  const paid=String(item.paymentStatus).toLowerCase()==='paid'&&item.isComplete===true;
  const label=group?.startsWith('CGC-')?(/\bpristine\b/i.test(title)?'pristine':/\bgem\s+mint\b/i.test(title)?(group==='CGC-9.5'?'legacy-gem-mint':'gem-mint'):null):null;
- const english=/\b(english|eng|en)\b/i.test(title)||/\(English\)/i.test(item.category||'')||spec.catalog_id?.startsWith('base1-')&&/\b1999\b/.test(title);
+ const category=String(item.category||'');
+ const language=languages.one([category,title].join(' '))||null;
  const route={WEEKLY:'weekly',PREMIER:'premier',FIXED:'buy-now'}[kind],proof=BASE+'/item/'+item.id;
  const row={item_id:'fanatics:'+item.id,title,amount,currency:'USD',shipping:null,sold_at,group,label,source:'fanatics-history',venue:'Fanatics Collect',evidence_url:proof,
   url:route&&/^[0-9a-f-]{36}$/.test(item.listingUuid||'')?'https://www.fanaticscollect.com/'+route+'/'+item.listingUuid:proof,
   price_basis:['WEEKLY','PREMIER'].includes(kind)?'fanatics_premium':kind==='FIXED'?'fanatics_fixed':'fanatics_legacy',price_confirmed:paid,payment_status:paid?'Paid':String(item.paymentStatus||'unknown'),completed:item.isComplete===true,
-  language:english?'English':null,foreign_language:/Japanese|German|French|Italian|Spanish|Portuguese|Korean|Chinese|Dutch/i.test(item.category||''),grade_conflict:conflict,source_quantity:item.purchasedQuantity,
+  language,category,grade_conflict:conflict,source_quantity:item.purchasedQuantity,
   sale_format:kind==='FIXED'?'fixed':'auction',best_offer:false,bids:0,evidence_version:3,certificate:String(item.serial||''),captured_at:new Date(now).toISOString(),checked_on:new Date(now).toISOString().slice(0,10),provenance_note:'云端自动查询官方公开历史接口；'+(paid?'来源标记已付款':'未确认已付款')};
  row.id=row.item_id+'@'+sold_at;[row.status,row.reason]=classify(row,spec);return row;
 }

@@ -50,3 +50,9 @@ test("invalid model output and provider account errors are distinct",async()=>{
    assert.equal((await response.json()).error,error);
  }
 });
+
+test('printed language is kept separate from slab labels and carried to older clients',async()=>{
+ const request=new Request('https://shop.test/v1/cards/recognize',req());
+ const r=await recognize(request,env,async()=>Response.json({choices:[{message:{content:JSON.stringify({...card,kind:'psa',edition:'EX Holon Phantoms',language:'Deutsch'})}}]}));
+ const data=await r.json();assert.equal(data.language,'German');assert.equal(data.edition,'EX Holon Phantoms · German');
+});

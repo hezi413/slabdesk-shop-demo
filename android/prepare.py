@@ -36,5 +36,5 @@ p=assets/"index.html"
 s=(dist/"index.html").read_text(encoding="utf8")
 p.write_text(s.replace('<script src="web-connection.js"></script>',"").replace("</head>",'<link rel="stylesheet" href="mobile.css"></head>'),encoding="utf8")
 
-for name in ["scanner.js","cloud-sync.js","market.js","market.css","pikachu.png","charizard.png","blastoise.png","mewtwo.png","venus.png","style.css","locale.js","zxing-browser.min.js","zxing-LICENSE.txt"]:
+for name in ["card-language.js","card-languages.json","scanner.js","cloud-sync.js","market.js","market.css","pikachu.png","charizard.png","blastoise.png","mewtwo.png","venus.png","style.css","locale.js","zxing-browser.min.js","zxing-LICENSE.txt"]:
     copyfile(dist/name,assets/name)

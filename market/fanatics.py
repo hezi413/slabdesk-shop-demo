@@ -3,6 +3,7 @@ import datetime as dt
 import math
 import re
 from urllib.parse import urlencode
+from market.languages import language as card_language, strip_language
 from market.core import UTC, classify, infer_group, iso
 
 BASE='https://sales-history-api.services.fanaticscollect.com/api/v1/pub/sales'
@@ -14,7 +15,7 @@ def query_for(spec):
     query=re.sub(r'\s+(?:PSA|CGC)\s+\d+(?:\.\d+)?(?:\s+(?:pristine|gem mint|legacy perfect|legacy gem mint))?$', '',spec['query'],flags=re.I)
     query=re.sub(r'\b(\d+)\s*/\s*\d+\b',r'\1',query)
     query=re.sub(r'\b(?:English|ENG)\b|[·]', ' ',query,flags=re.I).strip()
-    return query+(' '+spec['group'].replace('-',' ') if not spec['group'].startswith('raw-') else '')
+    return strip_language(query)+(' '+spec['group'].replace('-',' ') if not spec['group'].startswith('raw-') else '')
 
 
 def search_url(spec,page=0):
@@ -67,10 +68,7 @@ def normalize_sale(item,spec,now=None):
         conflict=group is not None and group!=api_group
         group=api_group
     category=str(item.get('category',''))
-    foreign=bool(re.search(r'Japanese|German|French|Italian|Spanish|Portuguese|Korean|Chinese|Dutch',category,re.I))
-    language='English' if re.search(r'\benglish\b|\beng\b|\ben\b',title,re.I) or re.search(r'\(English\)',category,re.I) else None
-    # This catalog is the English 1999 Base Set. Foreign editions are rejected by identity_match.
-    if not language and spec.get('catalog_id','').startswith('base1-') and re.search(r'\b1999\b',title):language='English'
+    language=card_language(category+' '+title) or None
     evidence_url=BASE+'/item/'+ident
     uuid=str(item.get('listingUuid',''))
     route={'WEEKLY':'weekly','PREMIER':'premier','FIXED':'buy-now'}.get(kind)
@@ -85,7 +83,7 @@ def normalize_sale(item,spec,now=None):
              source='fanatics-history',venue='Fanatics Collect',url=url,evidence_url=evidence_url,
              price_basis='fanatics_premium' if kind in ('WEEKLY','PREMIER') else 'fanatics_fixed' if kind=='FIXED' else 'fanatics_legacy',
              price_confirmed=paid,payment_status='Paid' if paid else str(item.get('paymentStatus') or 'unknown'),
-             completed=item.get('isComplete') is True,language=language,foreign_language=foreign,catalog_id=spec.get('catalog_id'),
+             completed=item.get('isComplete') is True,language=language,category=category,catalog_id=spec.get('catalog_id'),
              sale_format='fixed' if kind=='FIXED' else 'auction',auction_type=kind,bids=0,best_offer=False,evidence_version=3,
              certificate=str(item.get('serial') or '')[:80],captured_at=now.isoformat(),checked_on=now.date().isoformat(),
              provenance_note='官方公开历史接口自动查询；'+('来源标记已付款' if paid else '未确认已付款，不参与价格计算'),

@@ -5,6 +5,7 @@ import re
 import statistics
 from collections import Counter
 from html.parser import HTMLParser
+from market.languages import detected, language
 from urllib.parse import urlencode
 
 UTC = dt.timezone.utc
@@ -47,11 +48,26 @@ def infer_group(title):
             return "raw-" + code
     return "raw-unknown"
 
+def sale_languages(row, card):
+    legacy_year = row.get('source')=='fanatics-history' and 'category' not in row and card.get('catalog_id','').startswith('base1-')
+    recorded = None if legacy_year else row.get('language')
+    return detected(' '.join(filter(None,[row['title'],recorded,row.get('category')])))
+
+def language_compatible(row,card):
+    target=language(card['edition'])
+    stated=sale_languages(row,card)
+    if not target or stated-{target} or row.get('foreign_language'):
+        return False,'卡牌語言不符或來源語言矛盾'
+    if target!='Japanese' and re.search(r'[\u3040-\u30ff]',row['title']):return False,'請核對日文標記'
+    return True,''
+
 def identity_match(row, card):
     """Return catalog/grade compatibility separately from price eligibility."""
     title = row["title"].lower()
-    if re.search(r"\b(lot|bundle|proxy|replica|reprint|fake|digital|jumbo|oversized|metal|custom|signed|autograph|box only|case only|empty|pack|japanese|japan|jp|jpn|german|french|italian|spanish|portuguese|português|russian|thai|indonesian|polish|swedish|korean|chinese|dutch)\b|\b(?:[2-9]|\d{2,})\s*(?:cards|pcs)\b|\bx[2-9]\b|[\u3040-\u30ff]", title):
+    if re.search(r"\b(lot|bundle|proxy|replica|reprint|fake|digital|jumbo|oversized|metal|custom|signed|autograph|box only|case only|empty|pack)\b|\b(?:[2-9]|\d{2,})\s*(?:cards|pcs)\b|\bx[2-9]\b", title):
         return False, "组合、其他语言或非目标商品"
+    valid,reason=language_compatible(row,card)
+    if not valid:return False,reason
     if card.get("catalog_id","").startswith("base1-"):
         name=re.escape(card['en'].lower())
         if re.search(r"\b(?:no|not|without)\s+"+name+r"\b",title):
@@ -111,8 +127,8 @@ def classify(row, card):
         return "review", "换算展示价缺少成交方式证据，不参与参考价计算"
     if row["group"] == "raw-unknown":
         return "review", "裸卡卡况未确认"
-    if not re.search(r"\benglish\b|\beng\b|\ben\b", title) and not (row.get('source')=='fanatics-history' and row.get('language')=='English'):
-        return "review", "英文版需人工核对"
+    if not sale_languages(row,card):
+        return "review","成交語言待確認"
     if row["group"].startswith("CGC-") and not re.search(r"\bpristine\b|\bgem mint\b|\bmint\b", title):
         return "review", "CGC 标签等级需核对"
     if row["group"].startswith("CGC-") and not row.get("label"):

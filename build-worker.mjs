@@ -1,9 +1,9 @@
 import {readFileSync, writeFileSync, mkdirSync, readdirSync} from "node:fs";
 const assets={};
 for(const name of readdirSync("dist")){
-  if(!/\.(js|html|css|png|txt)$/.test(name)) continue;
+  if(!/\.(js|json|html|css|png|txt)$/.test(name)) continue;
   const binary=name.endsWith(".png");
-  const mime={js:"text/javascript",html:"text/html",css:"text/css",txt:"text/plain",png:"image/png"}[name.split(".").pop()];
+  const mime={json:"application/json",js:"text/javascript",html:"text/html",css:"text/css",txt:"text/plain",png:"image/png"}[name.split(".").pop()];
   assets["/"+name]={body:readFileSync("dist/"+name,binary?"base64":"utf8"),mime};
 }
 const route=readFileSync("worker/psa.mjs","utf8")+

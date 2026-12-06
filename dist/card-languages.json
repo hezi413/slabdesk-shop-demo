@@ -1,0 +1,142 @@
+{
+  "Traditional Chinese": [
+    "繁體中文",
+    "Chinese Traditional",
+    "Chinese (Traditional)",
+    "Traditional Chinese",
+    "繁體中文",
+    "繁体中文",
+    "繁中",
+    "繁體版",
+    "繁体版",
+    "zh-Hant",
+    "zh-TW",
+    "zh-HK",
+    "cht"
+  ],
+  "Simplified Chinese": [
+    "簡體中文",
+    "Chinese Simplified",
+    "Chinese (Simplified)",
+    "Simplified Chinese",
+    "简体中文",
+    "簡體中文",
+    "简中",
+    "簡中",
+    "简体版",
+    "簡體版",
+    "zh-Hans",
+    "zh-CN",
+    "chs"
+  ],
+  "English": [
+    "英文",
+    "English",
+    "英文",
+    "英版",
+    "英語",
+    "英語版",
+    "eng"
+  ],
+  "Japanese": [
+    "日文",
+    "Japanese",
+    "Japan",
+    "JPN",
+    "JP",
+    "日文",
+    "日版",
+    "日語",
+    "日语",
+    "日本語"
+  ],
+  "Korean": [
+    "韓文",
+    "Korean",
+    "KOR",
+    "韓版",
+    "韩版",
+    "韓文",
+    "韩文",
+    "한국어"
+  ],
+  "German": [
+    "德文",
+    "German",
+    "Deutsch",
+    "德文",
+    "德版",
+    "德語",
+    "德语"
+  ],
+  "French": [
+    "法文",
+    "French",
+    "Français",
+    "Francais",
+    "法文",
+    "法版"
+  ],
+  "Italian": [
+    "意大利文",
+    "Italian",
+    "Italiano",
+    "意大利文",
+    "義大利文",
+    "意版"
+  ],
+  "Spanish": [
+    "西班牙文",
+    "Spanish",
+    "Español",
+    "Espanol",
+    "西班牙文",
+    "西班牙语",
+    "西班牙語"
+  ],
+  "Portuguese": [
+    "葡萄牙文",
+    "Portuguese",
+    "Português",
+    "Portugues",
+    "葡萄牙文"
+  ],
+  "Dutch": [
+    "荷蘭文",
+    "Dutch",
+    "Nederlands",
+    "荷蘭文",
+    "荷兰文"
+  ],
+  "Thai": [
+    "泰文",
+    "Thai",
+    "泰文",
+    "泰語",
+    "泰语"
+  ],
+  "Indonesian": [
+    "印尼文",
+    "Indonesian",
+    "印尼文",
+    "印尼語"
+  ],
+  "Russian": [
+    "俄文",
+    "Russian",
+    "俄文",
+    "俄语",
+    "俄語"
+  ],
+  "Polish": [
+    "波蘭文",
+    "Polish",
+    "波蘭文",
+    "波兰文"
+  ],
+  "Swedish": [
+    "瑞典文",
+    "Swedish",
+    "瑞典文"
+  ]
+}
