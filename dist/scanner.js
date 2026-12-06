@@ -194,7 +194,7 @@ function confirmRealCard(result,barcode,photo,destination,thumb,restart,uploaded
       const entry={...card,id:raw?card.uid:kind+"-"+card.cert,no:card.cardNumber,thumb,loc,price,shown:price,markup:10,mode:"电子",status:"已同步",pending:false,history:[]};
       const next={...state,items:[...state.items,entry],events:[{t:Date.now(),msg:card.name+" · 扫码入库，柜位 "+loc+"，售价 "+money(price)},...state.events].slice(0,100)};
       try{localStorage.setItem(key,JSON.stringify(next))}catch{return error(dual("Storage is full. The card could not be saved.","儲存空間不足，未能儲存此卡。"))}
-      state=next;featured=entry.id;query="";navigate("home");toast("已加入门店库存");return;
+      state=next;if(typeof SlabMarket!=="undefined")SlabMarket.syncStock(true);featured=entry.id;query="";navigate("home");toast("已加入门店库存");return;
     }
     const cards=intakeCards();
     if(cards.some(c=>entryKey(c)===entryKey(card)))return error(dual("This certificate is already on the list.","這張證書已在清單中。"));

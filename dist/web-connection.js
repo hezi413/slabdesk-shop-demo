@@ -6,7 +6,8 @@ function scannerConfig(){
   let token="";
   try{token=sessionStorage.getItem(webScanKey)||""}catch{}
   if(!/^[!-~]+$/.test(token))token="";
-  return {host:"https://slabpilot-recognition.slabpilot-hk-hezi413.workers.dev",token};
+  const local=location.protocol==="http:"&&["127.0.0.1","localhost"].includes(location.hostname)&&location.port!=="8000";
+  return {host:local?location.origin+"/recognition":"https://slabpilot-recognition.slabpilot-hk-hezi413.workers.dev",token};
 }
 
 function scannerSettings(destination="intake",upload=false){

@@ -34,6 +34,9 @@ s=s[:start]+'''  if(!card){
 p.write_text(s,encoding="utf8")
 p=assets/"index.html"
 s=(dist/"index.html").read_text(encoding="utf8")
+# The desktop market API is loopback-only. Keep the standalone Android build
+# on its existing screens until a shared authenticated backend is available.
+s=s.replace('<script src="market.js"></script>', '').replace('<link rel="stylesheet" href="market.css">', '')
 p.write_text(s.replace('<script src="web-connection.js"></script>',"").replace("</head>",'<link rel="stylesheet" href="mobile.css"></head>'),encoding="utf8")
 
 for name in ["scanner.js","pikachu.png","charizard.png","blastoise.png","mewtwo.png","venus.png","style.css","locale.js","zxing-browser.min.js","zxing-LICENSE.txt"]:

@@ -11,6 +11,8 @@ globalThis.SlabLocale = (() => {
 操作记录|Activity|操作紀錄
 一号卡店|Card Shop No. 1|一號卡店
 模拟行情|Demo prices|模擬行情
+eBay 每日行情|eBay daily prices|eBay 每日行情
+eBay 行情|eBay prices|eBay 行情
 切换门店身份|Switch staff role|切換店舖身份
 老板|Owner|店主
 店员|Staff|店員

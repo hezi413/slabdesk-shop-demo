@@ -1,0 +1,49 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+(async()=>{
+  let timer,interval,opened=0,signals=0,saved=0,changed=0,form,html='';
+  const listeners={},stock={id:'shelf-psa9',name:'Shelf card',kind:'psa',grade:'PSA 9',price:80,markup:10,loc:'A1',cert:'never-send'};
+  let summary={current:200,previous:100,current_date:'2026-06-01',previous_date:'2025-12-01',age_days:188,current_count:1,previous_count:1,change:100,alert:true,currency:'HKD',price_basis:'displayed_conversion',basis_label:'HKD reference',reference_key:'sale-1',status:'ready'};
+  const history={status:'pending',message:'Automatic history queued',next_run:1};
+  const watch=()=>({id:'watch-9',spec:{name:'Shelf card',group:'PSA-9',stock_ids:[stock.id]},summary,history,records:2,last_success:1,last_attempt:1,fresh:false});
+  const snapshot=()=>({settings:{provider:'browser',daily:true,history_enabled:true,browser_once:false,usd_hkd:null},watches:[watch()],jobs:[],guard:{paused:0}});
+  const context={URL,Date,Event,AbortSignal,language:'en',page:'home',role:'老板',state:{items:[stock]},
+    document:{hidden:false,addEventListener(name,f){listeners[name]=f}},window:{dispatchEvent(){signals++}},
+    setTimeout(f){timer=f;return 1},clearTimeout(){timer=null},setInterval(f){interval=f},
+    render(){},save(){saved++},navigate(){},toast(){},closeModal(){},error(message){throw Error(message)},
+    money:n=>'HK$'+n,round:n=>Math.round(n*100)/100,byId:()=>stock,
+    reprice(c,value){changed++;c.price=value},
+    modal(title,body){html=body;form={stock:{value:stock.id},price:{value:''}}},$:()=>form,
+    fetch:async(url,options)=>{
+      if(url.endsWith('/sync'))assert.equal(JSON.parse(options.body).items[0].cert,undefined);
+      if(url.endsWith('/daily-open'))opened++;
+      return{ok:true,json:async()=>snapshot()};
+    }};
+  vm.createContext(context);vm.runInContext(fs.readFileSync(__dirname+'/../dist/market.js','utf8'),context);
+  const api=vm.runInContext('SlabMarket',context);
+  await timer();
+  assert.equal(opened,1);assert.ok(signals);
+  assert.match(api.priceCell(stock),/200/);assert.match(api.priceCell(stock),/2026-06-01/);
+  assert.match(api.priceCell(stock),/Automatic history queued/);
+  assert.match(api.moveCell(stock),/100\.0%/);assert.ok(api.needsReview(stock));
+  assert.match(api.dashboard(),/Shelf card/);assert.match(api.dashboard(),/review first/);
+  await interval();await interval();assert.equal(opened,1); // Reopening/polling never makes a second daily request.
+  api.view();
+  const click=action=>listeners.click({target:{closest:()=>({dataset:{market:action}})}});
+  click('ack');assert.equal(saved,1);assert.equal(api.needsReview(stock),false);
+  summary={...summary,current:220,reference_key:'new-sale'};await interval();assert.equal(api.needsReview(stock),true);
+  api.view();click('price');assert.match(html,/2026-06-01/);
+  assert.equal(form.price.value,242); // HKD stays HKD, without another FX conversion.
+  await form.onsubmit({preventDefault(){}});assert.equal(changed,1);assert.equal(stock.price,242);
+  assert.equal(api.needsReview(stock),false);
+  summary={...summary,current:102000,currency:'USD',basis_label:'Fanatics includes premium',current_sources:[{source:'historical-archive',venue:'Fanatics Collect',url:'https://www.fanaticscollect.com/weekly/verified-lot',payment_status:'Paid'}]};await interval();
+  assert.match(api.priceCell(stock),/Historical backfill/);assert.match(api.priceCell(stock),/Fanatics includes premium/);
+  assert.match(api.priceCell(stock),/Source marks Paid/);assert.match(api.priceCell(stock),/https:\/\/www.fanaticscollect.com/);
+  summary.current_sources[0].payment_status='unknown';assert.match(api.priceCell(stock),/Payment unverified/);
+  summary.current_sources[0].source='fanatics-history';summary.current_sources[0].payment_status='Paid';
+  assert.match(api.priceCell(stock),/Automatic history \/ source/);assert.doesNotMatch(api.priceCell(stock),/Historical backfill/);
+  summary={...summary,current:null,previous:null,change:null,alert:false,status:'no_price',reference_key:''};await interval();
+  assert.match(api.priceCell(stock),/No reference yet/);assert.equal(api.needsReview(stock),false);
+  console.log('UI: old sale prices, 100% rise, shop-price gap, daily idempotency, review acknowledgment, and HKD repricing passed.');
+})().catch(error=>{console.error(error);process.exitCode=1});
