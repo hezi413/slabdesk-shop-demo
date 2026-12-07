@@ -82,11 +82,17 @@ const SlabMarket = (() => {
     if(t?.status==='pending')lines.push(text('排隊時間：','Queued for: ')+h(time(Math.max(t.next_run||0,snapshot.guard?.next_allowed||0))));
     return lines.length?'<p class="meta">'+lines.join('<br>')+'</p>':'';
   }
+  function ebayQueueMessage(data){
+    if(data?.guard?.paused)return text('eBay 已排隊，採集暫停中','eBay check queued. Collection is paused.');
+    if(data?.bridge?.connected===false)return text('eBay 已排隊，等待電腦採集端連線','eBay check queued. Waiting for the desktop collector.');
+    return text('eBay 已排隊，等待電腦採集','eBay check queued. Waiting for the desktop collector to pick it up.');
+  }
   function collectionStatus(w){
     const message=w.busy?text('採集中','Collecting'):identityNotice(w.spec,w.message);
     const edit=w.spec.identity_error||legacyFields.test(w.history?.message)||legacyFields.test(w.message);
     const button=edit?'<div><button class="textbtn" data-market="identity" data-identity-watch="'+h(w.id)+'">'+text('匹配資料','Matching identity')+'</button></div>':'';
-    return h(message)+historyStatus(w,message)+button;
+    const ebay=w.ebay_requested?'<p class="meta">'+h(ebayQueueMessage(snapshot))+'</p>':'';
+    return h(message)+historyStatus(w,message)+ebay+button;
   }
   const reviewReasons=new Map([
     ['议价金额未公开',['議價成交金額未公開','Accepted offer amount not disclosed']],
@@ -167,7 +173,13 @@ const SlabMarket = (() => {
       if(action==='settings')return settings();
       if(action==='pairing'){const p=await api('/browser-pairing');return modal(text("瀏覽器配對碼","Browser pairing code"),'<div data-literal><p>'+text("只提供本地採集任務的讀寫權限，請勿分享。擴展尚需你審閱並安裝。","Grants local collector access. Do not share. Review and install the extension first.")+'</p><input class="field" readonly value="'+h(p.token)+'"></div>',"marketPairing")}
       if(action==='resume')return resumeDialog();
-      if(action==='collect'){await api('/collect',{id:w.id});return refresh()}
+      if(action==='collect'){
+        if(w.ebay_requested){toast(ebayQueueMessage(snapshot));return}
+        const usesDesktop=snapshot.settings.cloud||snapshot.settings.provider==='browser';
+        await api('/collect',{id:w.id});
+        toast(usesDesktop?ebayQueueMessage(snapshot):text('已送出 eBay 查詢','eBay check submitted'));
+        return refresh();
+      }
       if(action==='history'){await api('/history',{id:w.id});return refresh()}
       if(action==='sales')return sales(w);
       if(action==='import')return importDialog(w);

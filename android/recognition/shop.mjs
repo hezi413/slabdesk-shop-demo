@@ -103,10 +103,11 @@ export class Shop {
  }
  rows(id){return this.all('SELECT data FROM sales WHERE watch=? ORDER BY sold DESC',id).map(r=>parse(r.data));}
  snapshot(){
+  const ebayRequests=new Set(this.all('SELECT watch FROM requests').map(r=>r.watch));
   const watches=this.all('SELECT * FROM watches WHERE active=1').map(w=>{
    const spec=parse(w.spec);spec.stock_ids=this.all('SELECT id FROM items WHERE watch=? AND deleted=0',w.id).map(x=>x.id);
    const rows=this.rows(w.id),pending=rows.filter(r=>r.status==='review').sort((a,b)=>b.sold_at.localeCompare(a.sold_at))[0]||null;
-   return {...w,spec,count:spec.stock_ids.length,last_attempt:w.last_attempt/1000||null,last_success:w.last_success/1000||null,next_run:w.next_run/1000,message:w.message,busy:this.running&&w.status==='running',summary:summarize(rows),fresh:!!w.last_success&&Date.now()-w.last_success<129600000,records:rows.length,pending_latest:pending,
+   return {...w,spec,ebay_requested:ebayRequests.has(w.id),count:spec.stock_ids.length,last_attempt:w.last_attempt/1000||null,last_success:w.last_success/1000||null,next_run:w.next_run/1000,message:w.message,busy:this.running&&w.status==='running',summary:summarize(rows),fresh:!!w.last_success&&Date.now()-w.last_success<129600000,records:rows.length,pending_latest:pending,
     history:{status:w.status,message:w.message,last_attempt:w.last_attempt/1000||null,last_success:w.last_success/1000||null,next_run:w.next_run/1000,cursor:w.cursor,read_count:w.read_count,total:w.total},
     diagnostics:{read_records:rows.filter(r=>r.source!=='fanatics-history').length,identity_candidates:rows.filter(r=>r.status!=='excluded').length,pending:rows.filter(r=>r.status==='review').length,eligible:rows.filter(r=>r.status==='included').length,excluded:rows.filter(r=>r.status==='excluded').length,offer_pending:rows.filter(r=>r.best_offer).length,automatic_history_records:rows.filter(r=>r.source==='fanatics-history').length,automatic_history_eligible:rows.filter(r=>r.source==='fanatics-history'&&r.status==='included').length,reasons:{},automatic_history_reasons:{}}};
   });

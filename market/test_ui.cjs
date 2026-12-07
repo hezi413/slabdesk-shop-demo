@@ -6,17 +6,18 @@ const vm=require('node:vm');
   const listeners={},stock={id:'shelf-psa9',name:'Shelf card',kind:'psa',grade:'PSA 9',price:80,markup:10,loc:'A1',cert:'never-send'};
   let summary={current:200,previous:100,current_date:'2026-06-01',previous_date:'2025-12-01',age_days:188,current_count:1,previous_count:1,change:100,alert:true,currency:'HKD',price_basis:'displayed_conversion',basis_label:'HKD reference',reference_key:'sale-1',status:'ready'};
   const history={status:'pending',message:'Automatic history queued',next_run:1};
-  const watch=()=>({id:'watch-9',spec:{name:'Shelf card',group:'PSA-9',stock_ids:[stock.id]},summary,history,records:2,last_success:1,last_attempt:1,fresh:false});
-  let extraWatches=[];
-  const snapshot=()=>({settings:{provider:'browser',daily:true,history_enabled:true,browser_once:false,usd_hkd:null},watches:[watch(),...extraWatches],jobs:[],guard:{paused:0}});
+  const watch=()=>({id:'watch-9',spec:{name:'Shelf card',group:'PSA-9',stock_ids:[stock.id]},summary,history,ebay_requested:ebayRequested,records:2,last_success:1,last_attempt:1,fresh:false});
+  let extraWatches=[],ebayRequested=false,bridgeConnected=false,paused=false,lastToast="",ebayCalls=0,cloud=false;
+  const snapshot=()=>({settings:{provider:'browser',cloud,daily:true,history_enabled:true,browser_once:false,usd_hkd:null},watches:[watch(),...extraWatches],jobs:[],guard:{paused},bridge:{connected:bridgeConnected}});
   const context={URL,Date,Event,AbortSignal,language:'en',page:'home',role:'老板',state:{items:[stock]},
     document:{hidden:false,addEventListener(name,f){listeners[name]=f}},window:{dispatchEvent(){signals++}},
     setTimeout(f){timer=f;return 1},clearTimeout(){timer=null},setInterval(f){interval=f},
-    render(){},save(){saved++},navigate(){},toast(){},closeModal(){},error(message){throw Error(message)},
+    render(){},save(){saved++},navigate(){},toast(message){lastToast=message},closeModal(){},error(message){throw Error(message)},
     money:n=>'HK$'+n,round:n=>Math.round(n*100)/100,byId:()=>stock,
     reprice(c,value){changed++;c.price=value},
     modal(title,body){html=body;form={stock:{value:stock.id},price:{value:''}}},$:()=>form,
     fetch:async(url,options)=>{
+      if(url.endsWith('/collect')){ebayCalls++;ebayRequested=true}
       if(url.endsWith('/sync'))assert.equal(JSON.parse(options.body).items[0].cert,undefined);
       if(url.endsWith('/daily-open'))opened++;
       return{ok:true,json:async()=>snapshot()};
@@ -29,6 +30,15 @@ const vm=require('node:vm');
   assert.match(api.priceCell(stock),/Automatic history queued/);
   assert.match(api.moveCell(stock),/100\.0%/);assert.ok(api.needsReview(stock));
   assert.match(api.dashboard(),/Shelf card/);assert.match(api.dashboard(),/review first/);
+  cloud=true;await interval();api.view();
+  await listeners.click({target:{closest:()=>({dataset:{market:'collect'}})}});
+  await interval();
+  assert.equal(ebayCalls,1);assert.match(lastToast,/Waiting for the desktop collector/);
+  assert.match(api.view(),/eBay check queued/);
+  paused=true;await interval();
+  await listeners.click({target:{closest:()=>({dataset:{market:'collect'}})}});
+  assert.equal(ebayCalls,1);assert.match(lastToast,/Collection is paused/);
+  ebayRequested=false;paused=false;cloud=false;await interval();
   await interval();await interval();assert.equal(opened,1); // Reopening/polling never makes a second daily request.
   api.view();
   const click=action=>listeners.click({target:{closest:()=>({dataset:{market:action}})}});

@@ -83,6 +83,17 @@ test('403/429/challenge persistently pauses without retries or losing prices',as
   assert.equal(calls,1);assert.equal(s.guard().paused,true);
  }
 });
+test('eBay requests are visible per watch until acknowledged by the desktop bridge',async()=>{
+ const shop=new Shop(context(),{});await save(shop,[change(item())]);
+ const id=shop.snapshot().watches[0].id;
+ const send=(url,body)=>shop.fetch(new Request('https://worker.test/v1/shop'+url,{method:'POST',body:JSON.stringify(body)}));
+ assert.equal((await send('/market/collect',{id})).status,200);
+ assert.equal(shop.snapshot().watches[0].ebay_requested,true);
+ assert.equal(shop.snapshot().bridge.connected,false);
+ assert.equal((await send('/bridge',{rows:[],ack:[id]})).status,200);
+ assert.equal(shop.snapshot().watches[0].ebay_requested,false);
+ assert.equal(shop.snapshot().bridge.connected,true);
+});
 test('cloud endpoints require shop auth and approved origins; recognition stays compatible',async()=>{
  const request=new Request('https://worker.test/v1/shop/inventory',{headers:{Origin:'https://slabpilot.invalid'}});
  assert.equal((await worker.fetch(request,{SHOP_SCAN_TOKEN:'secret',SHOP:{}})).status,401);
