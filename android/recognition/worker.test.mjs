@@ -56,3 +56,25 @@ test('printed language is kept separate from slab labels and carried to older cl
  const r=await recognize(request,env,async()=>Response.json({choices:[{message:{content:JSON.stringify({...card,kind:'psa',edition:'EX Holon Phantoms',language:'Deutsch'})}}]}));
  const data=await r.json();assert.equal(data.language,'German');assert.equal(data.edition,'EX Holon Phantoms · German');
 });
+
+test('scan confirmation resolves the set from the print, before either inventory or intake receives it',async()=>{
+ async function scan(fields){
+  const original={kind:'psa',language:'Japanese',name:'Charizard',cardNumber:'003/032',edition:'2023 Pokémon Card 151 (CLL) Classic Collection',variant:'Holo',...fields};
+  const request=new Request('https://shop.test/v1/cards/recognize',req());
+  const response=await recognize(request,env,async()=>Response.json({choices:[{message:{content:JSON.stringify(original)}}]}));
+  assert.equal(response.status,200);return (await response.json()).edition;
+ }
+ assert.equal(await scan({faceSetCode:'cll'}),'CLL Classic · Holo · Japanese');
+ assert.equal(await scan({printedSetName:'Trading Card Game Classic'}),'CLL Classic · Holo · Japanese');
+ assert.equal(await scan({kind:'cgc',name:'Blastoise',labelSetCode:'CLK'}),'CLK Classic · Holo · Japanese');
+ assert.equal(await scan({kind:'raw',faceSetCode:'SM6a',cardNumber:'003/053'}),'SM6A Dragon Storm · Holo · Japanese');
+ assert.equal(await scan({name:'Charizard ex',cardNumber:'201/165',faceSetCode:'SV2a',variant:'Special Art Rare'}),'SV2A 151 · Special Art Rare · Japanese');
+ assert.equal(await scan({faceSetCode:'CLL',labelSetCode:'SV2a'}),'Japanese');
+ assert.equal(await scan({faceSetCode:'SV2a'}),'Japanese');
+ assert.equal(await scan({faceSetCode:'CLF'}),'Japanese');
+ assert.equal(await scan({name:'Charizard',edition:'Pokémon Card 151'}),'Japanese');
+ assert.equal(await scan({name:'Some other card',edition:'Pokémon Card 151'}),'Japanese');
+ assert.equal(await scan({faceSetCode:'SM6b',edition:'SM6B',cardNumber:'003/053'}),'SM6A Dragon Storm · Holo · Japanese');
+ assert.equal(await scan({faceSetCode:'MEW',language:'English',edition:'151',cardNumber:'199/165',variant:'SIR'}),'MEW 151 · SIR · English');
+ assert.equal(await scan({language:'English',faceSetCode:'SVP',cardNumber:'085',edition:'SV Black Star Promos Grey Felt Hat'}),'SV Black Star Promos Grey Felt Hat · English');
+});

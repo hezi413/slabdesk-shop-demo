@@ -1,5 +1,15 @@
 # SlabPilot 店家演示
 
+## SlabPilot Personal 0.4.14
+
+[下載個人店舖版 Android APK](https://github.com/hezi413/slabdesk-shop-demo/releases/download/personal-v0.4.14/SlabPilot-Personal-0.4.14.apk)。隊友可用有此倉庫權限的 GitHub 帳戶下載。已安裝 Personal 的手機可直接覆蓋更新。
+
+1. 在「店舖連線」填入 `https://slabpilot-store.slabpilot-hk-hezi413.workers.dev` 及店主私下提供的個人店舖連線碼。
+2. 在「店舖收卡」掃卡或從相簿選圖，確認卡牌資料。系統查詢同款 eBay 成交，以最近一筆的港幣價格作預設參考。
+3. 點開卡牌可查看最多四筆近期成交，選其中一筆即更新該卡的參考價和清單合計。選擇會保存在這部手機。收卡清單獨立於在櫃庫存。
+
+新卡查價需要店主的電腦採集服務及已配對的 Edge 擴充 SlabPilot Local Sold Collector 0.3.3 上線。成交標題欠缺語言或閃版資料時，個人後端會嘗試用賣家商品圖核對。港幣參考價按成交日期換算，金額不含運費。
+
 店主打开系统即可查看架上库存的最新成交参考、涨跌和核价提醒，确认后调整店价。确认改价后，柜台电子价签会立即显示新售价。店舖收卡及掃碼入庫均支援拍攝裸卡、PSA 及 CGC 鑑定卡。拍攝後即時定格，店員核對資料後可入庫或繼續收卡。原有的 PSA 條碼和手動查證入口亦可使用。
 
 ## 本地运行

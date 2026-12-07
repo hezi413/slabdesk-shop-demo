@@ -54,3 +54,5 @@ aside#side{position:fixed;inset:auto 0 0;z-index:6;height:auto;background:#fdfdf
 .scan-warm i:after{content:"";position:absolute;left:6px;right:6px;top:10px;border-top:2px solid #c1d8c3;animation:scan-light 1.8s ease-in-out infinite alternate}
 @keyframes scan-light{to{transform:translateY(52px)}}
 @media(prefers-reduced-motion:reduce){.scan-warm i:after{animation:none}}
+
+.stock-prices .lookup-state,.spot .lookup-state,.details .lookup-state{font-size:.82rem;font-weight:500;color:#43544a;white-space:normal;overflow-wrap:anywhere}

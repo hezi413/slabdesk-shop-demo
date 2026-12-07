@@ -40,7 +40,7 @@ function reviewQuote(c){
   return {rate,price:suggested({...c,markup:rate})};
 }
 function applyReviewRate(c){
-  if(role!=="老板"||dialog!=="reviewEdit"||detailId!==c?.id||!c?.pending)return false;
+  if(role!=="老板"||dialog!=="reviewEdit"||detailId!==c?.id||!pendingReview(c))return false;
   const quote=reviewQuote(c);
   if(!quote){
     error($("#review-method").value==="discount"
@@ -62,29 +62,37 @@ function mobileRail(){
 }
 function reviewScreen(){
   const c=queue()[0];
-  if(!state.items.some(x=>!realCard(x)))return heading("滑动审价","",button("扫码入库","scan"))+'<p class="empty">'+dual("No cards pending review.","暫無待審卡牌。")+'</p>';
+  if(!c&&!state.items.some(x=>!realCard(x)))return heading("滑动审价","",button("扫码入库","scan"))+'<p class="empty">'+dual("No cards pending review.","暫無待審卡牌。")+'</p>';
   if(!c||role!=="老板")return reviews();
-  return '<div class="sectiontitle"><h1>'+dual('Price review','滑動審價')+'</h1><small>'+queue().length+dual(' pending',' 張待處理')+'</small></div><article id="swipe" data-id="'+c.id+'" class="swipe"><span class="swipehint"></span>'+slab(c)+'<h2>'+translate(c.name)+'</h2><small>'+series(c)+' · '+cardNumber(c)+' · '+c.grade+' · '+esc(c.loc)+'</small><p class="loss">'+dual('Market change ','市場變動 ')+pct(delta(c))+'</p><div class="quote"><div><small>当前售价</small><b>'+money(c.price)+'</b></div><div><small>建议售价</small><b>'+money(suggested(c))+'</b></div></div></article><p class="gesture">最近成交 '+money(latest(c))+' · 定价规则 '+pct(c.markup)+'</p><div class="choices">'+button('保留','keep:'+c.id)+button('修改','edit:'+c.id)+button('同意','accept:'+c.id,'primary')+'</div><p class="gesture">'+dual('Swipe left to keep · up to edit · right to accept','左滑保留 · 上滑修改 · 右滑同意')+'</p>'+button('模拟成交','simulate:'+c.id);
+  return '<div class="sectiontitle"><h1>'+dual('Price review','滑動審價')+'</h1><small>'+queue().length+dual(' pending',' 張待處理')+'</small></div><article id="swipe" data-id="'+c.id+'" class="swipe"><span class="swipehint"></span>'+slab(c)+'<h2>'+translate(c.name)+'</h2><small>'+series(c)+' · '+cardNumber(c)+' · '+c.grade+' · '+esc(c.loc)+'</small><p class="loss">'+dual('Market change ','市場變動 ')+pct(delta(c))+'</p><div class="quote"><div><small>当前售价</small><b>'+money(c.price)+'</b></div><div><small>建议售价</small><b>'+money(suggested(c))+'</b></div></div></article><p class="gesture">最近成交 '+money(latest(c))+' · 定价规则 '+pct(c.markup)+'</p><div class="choices">'+button('保留','keep:'+c.id)+button('修改','edit:'+c.id)+button('同意','accept:'+c.id,'primary')+'</div><p class="gesture">'+dual('Swipe left to keep · up to edit · right to accept','左滑保留 · 上滑修改 · 右滑同意')+'</p>'+(realCard(c)?'':button('模拟成交','simulate:'+c.id));
 }
 function intakeScreen(){
   const cards=intakeCards(),next=intakeCatalog.some(c=>!cards.some(row=>row.cert===c.cert));
+  if(cards.some(realCard))setTimeout(refreshIntakeQuotes,0);
   return '<h1>'+dual('Card intake','店舖收卡')+'</h1><div class="scanbox"><button data-act="realScan" class="openCamera"><span class="scannerframe">'+ico("scan")+'</span><b>'+dual('Scan a card','掃描卡牌')+'</b><small>'+dual('Raw · PSA · CGC','裸卡 · PSA · CGC')+'</small></button><button class="usecard" data-act="batchNext" '+(next?'':'disabled')+'>'+dual('Use sample card','使用示範卡')+'</button></div>'+
   button(dual('Choose from gallery','從相簿選圖'),'uploadPhoto:intake','fullwidth')+
   '<div class="actions">'+button(dual('Service settings','辨識服務設定'),'scanSetup')+button(dual('Barcode scanner','條碼掃描'),'psaCamera')+'</div><details class="manual"><summary>'+dual('Enter a barcode','手動輸入條碼')+'</summary><form id="batch-form"><input id="batch-code" class="field" placeholder="DEMO-101 – DEMO-104" maxlength="80"><button class="btn">查询并加入</button></form></details><div id="batch-notice" role="status">'+esc(intakeNotice)+'</div><div id="batch-verify">'+(lastOfficialCert?officialLink(lastOfficialCert):'')+'</div>'+
   '<div class="sectiontitle"><h2>'+dual('Intake list','本次收卡清單')+'</h2>'+(cards.length?button('新建清单','batchReset'):'')+'</div>'+
-  (cards.map(intakeRow).join('')||'<p class="empty">'+dual('Scan a card to start your list.','掃描第一張卡以建立清單。')+'</p>')+
+  '<div id="intake-prices">'+intakeListRows(cards)+'</div>';
+}
+function intakeListRows(cards){
+  return (cards.map(intakeRow).join('')||'<p class="empty">'+dual('Scan a card to start your list.','掃描第一張卡以建立清單。')+'</p>')+
   '<footer class="intaketotal"><b>'+cards.length+dual(' cards',' 張')+'</b><div><small>'+dual('Total reference value','參考價合計')+'</small><strong>'+money(cards.reduce((n,c)=>n+c.reference,0))+'</strong></div></footer>'+(cards.some(c=>c.reference===null)?'<p>共 '+cards.length+' 张，已估 '+cards.filter(c=>c.reference!==null).length+' 张。合计仅包含有参考价的卡。</p>':'');
 }
 function renderScreen(){
   mobileRail();
-  const pages={home:homeScreen,market:()=>typeof SlabMarket!=="undefined"?SlabMarket.view():'连接共享行情…',review:reviewScreen,intake:intakeScreen,tag:devices,log:activityScreen};
+  const pages={home:homeScreen,review:reviewScreen,intake:intakeScreen,tag:devices,log:activityScreen};
   $("#app").innerHTML=pages[page]();
   if(page==="review")bindSwipe();
   if(page==="home")bindStock();
+  if(dialog==="detail"){
+    const card=byId(detailId),price=$("#detail-shop-price"),label=$("#detail-label-price");
+    if(card&&price&&label){price.textContent=money(card.price);label.textContent=money(card.shown)}
+  }
   if(location.hash==="#counter")document.body.classList.add("counter-only");
 }
 document.addEventListener("click",e=>{
- if(e.target.closest("#menu"))modal(dual("Shop menu","店舖選單"),'<div class="menulist">'+button("扫码入库","scan")+'<button class="btn" data-nav="log">操作记录</button><button class="btn" data-nav="market">'+dual('Market prices','成交行情')+'</button><button class="btn" data-cloud="settings">'+dual('Shop connection','店舖連線')+'</button><label>'+dual("Role","身份")+' <select id="role"><option value="老板" '+(role==="老板"?'selected':'')+'>老板</option><option value="店员" '+(role==="店员"?'selected':'')+'>店员</option></select></label></div>',"menu");
+ if(e.target.closest("#menu"))modal(dual("Shop menu","店舖選單"),'<div class="menulist">'+button("扫码入库","scan")+'<button class="btn" data-nav="log">操作记录</button><button class="btn" data-cloud="settings">'+dual('Shop connection','店舖連線')+'</button><label>'+dual("Role","身份")+' <select id="role"><option value="老板" '+(role==="老板"?'selected':'')+'>老板</option><option value="店员" '+(role==="店员"?'selected':'')+'>店员</option></select></label></div>',"menu");
 });
 document.addEventListener("change",e=>{if(e.target.id==="stocksort"){sort=e.target.value;render()}});
 function mobileBack(){if(dialog)closeModal();else if(location.hash==="#counter")return false;else if(page!=="home")navigate("home");else return false;return true}

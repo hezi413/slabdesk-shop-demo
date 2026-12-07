@@ -38,6 +38,69 @@ function sampleCardKey(card){
   return "";
 }
 function salesFor(card){return auctionSamples[sampleCardKey(card)]||[]}
+const intakeQuotes=new Map();
+let intakeLoading=false,intakeScope='';
+function intakeIdentity(c){
+  return Object.fromEntries(['name','cardNumber','edition','kind','grade','condition','designation'].map(k=>[k,c[k]||(k==='kind'&&c.source==='psa'?'psa':'')]));
+}
+function intakeQuote(c){return intakeQuotes.get(JSON.stringify(intakeIdentity(c)))}
+function intakeStatus(c){
+  if(!ShopSync.configured())return dual('Connect shop','請連接店舖');
+  switch(intakeQuote(c)?.lookup){
+    case 'complete':return dual('No matching sales','暫無相符成交');
+    case 'identity':return dual('Check card details','請核對卡牌資料');
+    case 'offline':return dual('Connection unavailable','連線暫時中斷');
+    case 'waiting':return dual('Waiting for connection','等待連線');
+    case 'paused':case 'failed':return dual('Search paused','查詢已暫停');
+    case 'fx':return dual('HKD rate unavailable','匯率待更新');
+    default:return dual('Searching…','查詢中…');
+  }
+}
+const saleKey=s=>'live-'+s.item_id+'@'+s.date;
+function liveIntakeSales(c){
+  const sales=intakeQuote(c)?.sales||[];
+  const saved=c.selectedSale;
+  return saved&&Number.isFinite(saved.hkd)&&!sales.some(s=>saleKey(s)===saleKey(saved))?[...sales,saved]:sales;
+}
+function liveIntakeOptions(c){
+  const sales=liveIntakeSales(c);
+  if(!sales.length)return '<p>'+intakeStatus(c)+'</p>';
+  const lowest=Math.min(...sales.filter(s=>s.hkd!=null).map(s=>s.hkd));
+  return '<h3>'+dual('Recent eBay sales','近期 eBay 成交')+'</h3>'+sales.map(s=>{
+    const id=saleKey(s),selected=id===c.sale;
+    return '<button class="sale-option" data-sale="'+esc(id)+'" aria-pressed="'+selected+'" '+(s.hkd==null?'disabled':'')+'><span><b>eBay</b><small>'+esc(s.date)+'</small></span><span><strong>'+money(s.hkd)+'</strong><small>'+[s.hkd===lowest?dual('Lowest','最低價'):'',selected?dual('Selected','已選'):''].filter(Boolean).join(' · ')+'</small></span></button>';
+  }).join('');
+}
+async function refreshIntakeQuotes(){
+  if(page!=='intake'||intakeLoading||document.hidden||!ShopSync.configured())return;
+  intakeLoading=true;
+  try{
+    const scope=await ShopSync.priceCacheKey();
+    if(scope!==intakeScope){intakeQuotes.clear();intakeScope=scope}
+    const keys=[...new Set(intakeCards().filter(realCard).map(c=>JSON.stringify(intakeIdentity(c))))].filter(k=>Date.now()-(intakeQuotes.get(k)?.updated||0)>=14000);
+    for(let start=0;start<keys.length;start+=32){
+      const batch=keys.slice(start,start+32);
+      try{
+        const {quotes}=await ShopSync.api('/market/intake-prices',{cards:batch.map(k=>JSON.parse(k))});
+        const results=await Promise.all(quotes.map(async q=>{
+          const sales=await Promise.all(q.sales.map(CounterPrices.convert));
+          return {sales,lookup:sales.length&&sales.every(s=>s.hkd==null)?'fx':q.lookup};
+        }));
+        if(results.length!==batch.length)throw Error('Incomplete intake response');
+        if(scope!==await ShopSync.priceCacheKey())return;
+        batch.forEach((k,i)=>intakeQuotes.set(k,{...results[i],updated:Date.now()}));
+      }catch{batch.forEach(k=>intakeQuotes.set(k,{sales:intakeQuotes.get(k)?.sales||[],lookup:'offline',updated:Date.now()}))}
+    }
+    if(keys.length&&page==='intake'){
+      const list=$('#intake-prices');
+      if(list){list.innerHTML=intakeListRows(intakeCards());localize(list)}
+      const options=$('#intake-sales'),card=intakeCards().find(c=>entryKey(c)===detailId);
+      if(options&&card){options.innerHTML=liveIntakeOptions(card);localize(options)}
+    }
+  }finally{intakeLoading=false}
+}
+setInterval(refreshIntakeQuotes,15000);
+document.addEventListener('visibilitychange',refreshIntakeQuotes);
 function auctionSection(card){
   const sales=salesFor(card);
   if(!sales.length)return "";
@@ -60,13 +123,15 @@ function readIntakeEntry(row){
   if(realCard(row)&&typeof row.name==="string"&&typeof row.grade==="string"){
     if(row.kind==="raw"? !/^raw-[a-z0-9-]+$/.test(row.uid):!/^\d{1,20}$/.test(cert))return;
     const selected=salesFor(row).find(sale=>"ebay-"+sale.lot===row.sale);
-    return {...row,reference:selected?sampleHkd(selected):null};
+    const chosen=row.selectedSale;
+    const latest=intakeQuote(row)?.sales.find(s=>Number.isFinite(s.hkd));
+    return {...row,reference:chosen&&saleKey(chosen)===row.sale&&Number.isFinite(chosen.hkd)?chosen.hkd:selected?sampleHkd(selected):latest?.hkd??null};
   }
 }
 function intakeDetails(cert){
   const card=intakeCards().find(c=>entryKey(c)===cert);if(!card)return;
   if(realCard(card)){
-    modal(dual("Card details","卡牌詳情"),'<h3>'+esc(card.name)+' · '+esc(identityText(card))+'</h3><p>'+esc(card.edition)+' · '+esc(card.cardNumber)+'</p><p>'+esc(card.cert)+'</p>'+(auctionSection(card)||dual("Pricing pending","待接入行情")),"intakeDetails",cert);return;
+    modal(dual("Select reference price","選擇參考價"),'<h3>'+esc(card.name)+' · '+esc(identityText(card))+'</h3><p>'+esc(card.edition)+' · '+esc(card.cardNumber)+'</p><p>'+esc(card.cert)+'</p><div id="intake-sales">'+liveIntakeOptions(card)+'</div>',"intakeDetails",cert);return;
   }
   const sales=card.source==="psa"?[]:comparableSales[card.id]||[];
   const lowest=Math.min(...sales.map(entry=>entry[2]));
@@ -81,14 +146,22 @@ function chooseSale(id){
   if(dialog!=="intakeDetails")return;
   const cards=intakeCards(),card=cards.find(c=>entryKey(c)===detailId);
   if(!card)return;
+  if(realCard(card)){
+    const sale=liveIntakeSales(card).find(s=>saleKey(s)===id);
+    if(!sale||!Number.isFinite(sale.hkd))return;
+    card.sale=id;card.selectedSale=sale;
+    try{saveIntake(cards,true)}catch{return error(dual('Could not save the selection','未能儲存所選成交'))}
+    closeModal();render();return;
+  }
   const historical=salesFor(card).some(sale=>"ebay-"+sale.lot===id);
   if(!historical&&!comparableSales[card.id]?.some(([p,d])=>p+"@"+d===id))return;
   card.sale=id;saveIntake(cards);closeModal();render();
 }
 function intakeRow(c){
   const historical=salesFor(c).find(sale=>"ebay-"+sale.lot===c.sale);
-  const origin=historical?"eBay · "+historical.date:!realCard(c)?dual("Simulated","模擬行情"):"";
-  const price=c.reference===null?dual("Pricing pending","待接入行情"):money(c.reference);
+  const live=c.selectedSale||intakeQuote(c)?.sales.find(s=>Number.isFinite(s.hkd));
+  const origin=historical?"eBay · "+historical.date:live?'eBay · '+live.date:!realCard(c)?dual("Simulated","模擬行情"):"";
+  const price=c.reference===null?intakeStatus(c):money(c.reference);
   return `<div class="stock intake-row"><button class="intake-open" data-intake="${esc(entryKey(c))}">${realCard(c)?"":thumbnail(c)}<span><b>${esc(translate(c.name))}</b><small>${esc(identityText(c))} ${esc(c.cert)}</small></span><strong>${price}${origin?"<small>"+origin+"</small>":""}</strong> ›</button><button class="remove" aria-label="${dual("Remove","移除")} ${esc(entryKey(c))}" data-act="batchRemove:${esc(entryKey(c))}">×</button></div>`;
 }
 document.addEventListener("click",e=>{

@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
                 Uri uri=req.getUrl();
                 String path=uri.getPath();
                 if ("https".equals(uri.getScheme()) && !HOST.equals(uri.getHost()) && "/v1/cards/recognize".equals(path) && !req.isForMainFrame())return null;
-                if ("https".equals(uri.getScheme()) && "slabpilot-sync.shawn-0318.workers.dev".equals(uri.getHost()) && path!=null && path.startsWith("/v1/shop/") && !req.isForMainFrame())return null;
+                if ("https".equals(uri.getScheme()) && ("slabpilot-sync.shawn-0318.workers.dev".equals(uri.getHost()) || "slabpilot-store.slabpilot-hk-hezi413.workers.dev".equals(uri.getHost())) && path!=null && path.startsWith("/v1/shop/") && !req.isForMainFrame())return null;
                 if ("https".equals(uri.getScheme()) && HOST.equals(uri.getHost()) && path!=null && path.matches("/[a-zA-Z0-9._-]+")) {
                     String name=path.substring(1);
                     String mime=name.endsWith(".js")?"text/javascript":name.endsWith(".css")?"text/css":name.endsWith(".json")?"application/json":name.endsWith(".png")?"image/png":name.endsWith(".svg")?"image/svg+xml":"text/html";

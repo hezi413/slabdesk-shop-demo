@@ -1,5 +1,7 @@
 # SlabPilot Android
 
+Personal 0.4.14 adds live eBay comparisons to card intake. Build the signed Personal package with `python android/build.py --personal` after setting `SLABPILOT_SIGNING_DIR` to the existing private signing directory. The APK is written to `android/build/SlabPilot-Personal-0.4.14.apk`. The build also prepares the assets used by `android/recognition/personal.wrangler.toml`. The [Personal release](https://github.com/hezi413/slabdesk-shop-demo/releases/tag/personal-v0.4.14) includes the signed APK.
+
 Version 0.4.3 fixes the shared Worker's history request for the configured Cloudflare compatibility date. It stops on redirects, retains the request interval, and requeues active watches affected by the previous redirect configuration error on upgrade. Publish the shared Worker via the commands below. Installing the APK alone cannot upgrade the remote Worker. Verify the new attempt in the collection log; past error entries are retained.
 
 Version 0.4.2 identifies individual missing or unrecognized matching fields in the market view and the matching form. The app checks the values locally, including with older cloud responses, and distinguishes an English-only server rejection from incomplete card details.

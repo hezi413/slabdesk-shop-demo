@@ -58,6 +58,9 @@ def sale_languages(row, card):
         and not re.search(r'(?:not|non|no)[ -]+shadowless',title)):
         stated.add('English')
     if re.search(r'\bSVP[ -]+EN\b',row.get('set_name') or '',re.I):stated.add('English')
+    if (row.get('source')=='ebay-browser' and re.search(r'\bpikachu\b',title) and re.search(r'(?:grey|gray) felt hat',title)
+        and re.search(r'#\s*0*85\b',title) and re.search(r'black star promo|\b2023\b.*van gogh',title)):
+        stated.add('English')  # SVP EN 085, the Van Gogh Museum promo.
     return stated
 
 def language_compatible(row,card):
@@ -92,6 +95,8 @@ def identity_match(row, card):
         if re.search(r"\bdark\b|team rocket|topps|classic|celebrat|anniversary|\b(?:19(?:9[0-8])|20\d\d)\b|1999[- /]+2000",title):
             return False,"闪卡或发行版本不匹配"
     else:
+        if card.get('en')=='Pikachu' and 'grey felt hat' in card['edition'].lower() and any(int(n)!=85 for n in re.findall(r'#\s*(\d+)\b', title)):
+            return False,'卡名、卡号或版本不匹配'
         number=re.fullmatch(r'(\d+)/(\d+)',str(card.get('number','')).lstrip('#'))
         if number and any((int(a),int(b))!=(int(number[1]),int(number[2])) for a,b in re.findall(r'\b(\d+)\s*/\s*(\d+)\b',title)):
             return False,'卡号或分母与目标系列不符'
@@ -114,7 +119,8 @@ def classify(row, card):
     matched,reason=identity_match(row,card)
     if not matched:return "excluded",reason
     title=row["title"].lower()
-    if row.get("best_offer"):
+    disclosed = row.get("evidence_version")==3 and row.get("offer_disclosed") is True and row.get("sale_format")=="offer"
+    if row.get("best_offer") and not disclosed:
         return "review", "议价金额未公开，展示标价不参与涨跌计算"
     if row.get('source')=='fanatics-history':
         if row.get('foreign_language'):return 'excluded','来源分类标记为其他语言'
@@ -128,9 +134,10 @@ def classify(row, card):
         return 'included','公开拍卖历史补录；'+row.get('provenance_note','付款状态未核实')
     auction = row.get("sale_format")=="auction" and row.get("bids",0)>0 and row.get("evidence_version",0)>=2
     fixed = row.get("sale_format")=="fixed" and row.get("evidence_version",0)>=2
-    if not row["price_confirmed"] and not (auction or fixed):
+    sold = row.get("evidence_version")==3 and row.get("sale_format")=="sold"
+    if not row["price_confirmed"] and not (auction or fixed or sold or disclosed):
         return "review", "成交金额未核实；需要拍卖出价证据或人工核对，不能直接使用标价"
-    if row.get("price_basis")=="displayed_conversion" and not (auction or fixed):
+    if row.get("price_basis")=="displayed_conversion" and not (auction or fixed or sold or disclosed):
         return "review", "换算展示价缺少成交方式证据，不参与参考价计算"
     if row["group"] == "raw-unknown":
         return "review", "裸卡卡况未确认"
@@ -141,6 +148,7 @@ def classify(row, card):
     if row["group"].startswith("CGC-") and not row.get("label"):
         return "review", "CGC 标签体系未确认"
     if row.get('source')=='fanatics-history':return 'included','官方公开历史成交；来源标记已付款；版本、语言、评级或卡况匹配'
+    if sold or disclosed:return "included","同款已售参考；页面已注明成交金额，付款未核实"
     if auction or fixed:
         return "included", ("同款已结束拍卖参考价；" if auction else "同款已售一口价参考（无议价标记）；")+("HKD 换算展示口径，可能含汇率影响；" if row.get("price_basis")=="displayed_conversion" else "")+"不代表付款已核实"
     return "included", "标题条件匹配；卖家卡况描述未独立鉴定"
@@ -179,8 +187,8 @@ def normalize(item, card, source, now=None):
     if sold > now + dt.timedelta(minutes=5):
         raise ValueError("成交日期在未来")
     currency = str(item.get("currency", "USD")).upper()
-    if currency not in ("USD","HKD"):
-        raise ValueError("目前只接收 USD 原币或 HKD 展示成交")
+    if not re.fullmatch(r"[A-Z]{3}",currency):
+        raise ValueError("请提供明确的三位币种代码")
     shipping = item.get("shipping_cost")
     if shipping is not None:
         shipping = float(shipping)
@@ -191,9 +199,13 @@ def normalize(item, card, source, now=None):
                group=infer_group(title), price_confirmed=item.get("price_confirmed") is True,
                label=item.get("label") if item.get("label") in ("pristine", "gem-mint", "legacy-perfect", "legacy-gem-mint") else None,
                source=source)
+    photo=item.get("seller_image")
+    if source=="ebay-browser" and isinstance(photo,str) and re.fullmatch(r"https://i\.ebayimg\.com/(?:thumbs/)?images/g/[a-zA-Z0-9_.~-]+/s-l\d+\.(?:jpe?g|png|webp)(?:\.webp)?",photo):
+        row["seller_image"]=photo
     row["price_basis"]="displayed_conversion" if currency=="HKD" or item.get("price_basis")=="displayed_conversion" else "item_price"
-    row["evidence_version"]=2 if item.get("evidence_version")==2 else 0
-    row["sale_format"]=item.get("sale_format") if item.get("sale_format") in ("auction","fixed") else "unknown"
+    row["evidence_version"]=item.get("evidence_version") if item.get("evidence_version") in (2,3) else 0
+    row["offer_disclosed"]=item.get("offer_disclosed") is True
+    row["sale_format"]=item.get("sale_format") if item.get("sale_format") in ("auction","fixed","sold","offer") else "unknown"
     bids=item.get("bids",0)
     row["bids"]=bids if isinstance(bids,int) and not isinstance(bids,bool) and 0<=bids<=100000 else 0
     row["best_offer"]=item.get("best_offer") is True
@@ -206,7 +218,7 @@ def normalize(item, card, source, now=None):
 
 def summarize(rows, now=None, threshold=5, series_key=None):
     now = now or dt.datetime.now(UTC)
-    eligible = [r for r in rows if r["status"] == "included" and (r.get("price_basis")!="displayed_conversion" or (not r.get('best_offer') and r.get("evidence_version",0)>=2 and (r.get('sale_format')=='fixed' or (r.get('sale_format')=='auction' and r.get('bids',0)>0))))]
+    eligible = [r for r in rows if r["status"] == "included" and (r.get("price_basis")!="displayed_conversion" or (r.get("evidence_version")==3 and (r.get("sale_format")=="sold" or r.get("offer_disclosed") and r.get("sale_format")=="offer")) or (not r.get('best_offer') and r.get("evidence_version",0)>=2 and (r.get('sale_format')=='fixed' or (r.get('sale_format')=='auction' and r.get('bids',0)>0))))]
     groups={}
     for row in eligible:groups.setdefault((row["currency"],row.get("price_basis","item_price")),[]).append(row)
     if series_key is None:

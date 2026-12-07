@@ -17,6 +17,11 @@ const ShopSync=(()=>{
   let data;try{data=await res.json()}catch{throw Error('云端同步服务尚未部署或暂不可用')}
   if(!res.ok){const e=Error(data.message||data.error||'云端请求失败');e.status=res.status;e.data=data;throw e;}return data;
  }
+ async function priceCacheKey(){
+  const cfg=config();
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(cfg.host+'|'+cfg.token));
+  return 'slabpilot-ebay-counter-'+Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
+ }
  function persist(){localStorage.setItem(storageKey,JSON.stringify({host:config().host,...base}));}
  function write(items){state={...state,items};localStorage.setItem(key,JSON.stringify(state));render();}
  function load(){try{const saved=JSON.parse(localStorage.getItem(storageKey));base=saved?.host===config().host?saved:{versions:{},fingerprints:{}}}catch{base={versions:{},fingerprints:{}}}}
@@ -55,13 +60,15 @@ const ShopSync=(()=>{
    for(let n=0;n<pending.length;n+=8){const batch=pending.slice(n,n+8),mutationId=crypto.randomUUID();const result=await call('/inventory/changes',{changes:batch,mutationId});
     for(const c of batch){base.versions[c.id]=result.versions[c.id];if(c.deleted)delete base.fingerprints[c.id];else base.fingerprints[c.id]=signature(c.item);}persist();
    }
+   const firstConnection=!connected;
    connected=true;notice='共享库存已同步';
+   if((firstConnection||pending.length)&&typeof CustomEvent!=='undefined')window.dispatchEvent(new CustomEvent('slab-inventory-synced'));
    // Link only the computer's local collector; the token is never returned by it.
    if(localDesktop()&&cfg.token){
     await fetch('/api/market/cloud-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg),signal:AbortSignal.timeout(5000)}).catch(()=>{});
    }
   }catch(e){connected=false;if(e.status===409){conflict={server:true};notice='库存存在同步冲突；本机改动仍保留'}else notice=(e.status===401?'店舖連線碼无效':e.message)+'；本机库存未删除';}
-  finally{busy=false;if(['home','market'].includes(page))render();}
+  finally{busy=false;if(typeof CounterPrices==='undefined'&&['home','market'].includes(page))render();}
  }
  function changed(){clearTimeout(timer);timer=setTimeout(tick,300);}
  function banner(){return '<section class="cloud-status" data-literal><span>'+h(notice||'连接共享库存及行情…')+'</span> <button class="textbtn" data-cloud="settings">连接设置</button>'+(conflict?' <button class="textbtn" data-cloud="resolve">处理冲突</button>':'')+'</section>';}
@@ -77,5 +84,5 @@ const ShopSync=(()=>{
  document.addEventListener('click',e=>{const b=e.target.closest('[data-cloud]');if(b){e.stopPropagation();b.dataset.cloud==='resolve'?resolve():settings();}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)changed();});
  setInterval(()=>{if(!document.hidden)tick();},15000);setTimeout(tick,500);
- return {changed,banner,settings,api:call,configured:()=>localLinked||!!config().token,connected:()=>connected,tick};
+ return {changed,banner,settings,priceCacheKey,api:call,configured:()=>localLinked||!!config().token,connected:()=>connected,tick};
 })();

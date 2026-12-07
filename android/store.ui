@@ -1,18 +1,46 @@
+function marketFigure(c,field){
+  const change=CounterPrices.change(c);
+  const isChange=field==="change";
+  const cls=isChange?(change<0?"stock-loss":change>0?"stock-gain":""):(CounterPrices.latest(c)==null?"lookup-state":"");
+  const value=isChange?formatStockChange(change):CounterPrices.lookupText(c);
+  return '<span data-market-field="'+field+'" data-market-card="'+esc(c.id)+'" class="'+cls+'">'+value+'</span>';
+}
+function formatStockChange(change){
+  if(!Number.isFinite(change))return "—";
+  return (change>0?"▲ ":change<0?"▼ ":"")+pct(change);
+}
 function stockRows(){
   const items=state.items.filter(c=>[c.name,SlabLocale.translate(c.name,"en"),SlabLocale.translate(c.name,"zh-HK"),series(c),c.cert,c.loc,c.grade,cardNumber(c)].some(v=>v.toLowerCase().includes(query.trim().toLowerCase())));
-  if(sort!=="all")items.sort((a,b)=>sort==="up"?SlabMarket.change(b)-SlabMarket.change(a):SlabMarket.change(a)-SlabMarket.change(b));
+  if(sort!=="all")items.sort((a,b)=>{
+    const x=CounterPrices.change(a),y=CounterPrices.change(b);
+    if(!Number.isFinite(x)||!Number.isFinite(y))return Number(Number.isFinite(y))-Number(Number.isFinite(x));
+    return sort==="up"?y-x:x-y;
+  });
   return items.map(c=>{
-    const change=typeof SlabMarket!=="undefined"?SlabMarket.change(c):NaN;
-    const move=change>0?"▲":change<0?"▼":"—";
     const actionTitle=dual("Card actions","卡牌操作");
     return `<article class="stock-wrap" data-stock="${c.id}">
       <div class="stock-tools" inert><button class="stock-edit" data-act="detail:${c.id}" aria-label="${dual("Edit card details","編輯卡牌詳情")}"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l4-1 12-12-3-3L5 16zM14 7l3 3"/></svg></button>${button(dual("Sold","成交"),"sold:"+c.id)}</div>
       <div class="stock-face"><button class="stock-details" data-act="detail:${c.id}">
         <span class="stock-id">${thumbnail(c)}<span><b>${esc(translate(c.name))}</b><small>${esc(series(c))} · ${esc(cardNumber(c))}</small><small>${esc(identityText(c))} · ${esc(c.loc)}</small></span></span>
-        <span class="stock-prices"><span><small>最近成交</small><strong>${liveSalePrice(c)}</strong></span><span><small>${dual("Change","升跌幅")}</small><strong class="${change<0?'stock-loss':change>0?'stock-gain':''}">${!Number.isFinite(change)?"—":move+" "+pct(change)}</strong></span><span><small>门店售价</small><strong>${money(c.price)}</strong></span></span>
-      </button><button class="stock-more" data-reveal="${c.id}" aria-expanded="false" aria-label="${actionTitle}">⋯</button><span class="stock-status">${typeof SlabMarket!=="undefined"&&SlabMarket.needsReview(c)?'<span class="pill warn">待核价</span>':status(c)}</span></div>
+        <span class="stock-prices"><span><small>最近成交</small><strong>${marketFigure(c,"latest")}</strong></span><span><small>${dual("Change","升跌幅")}</small><strong>${marketFigure(c,"change")}</strong></span><span><small>门店售价</small><strong>${money(c.price)}</strong></span></span>
+      </button><button class="stock-more" data-reveal="${c.id}" aria-expanded="false" aria-label="${actionTitle}">⋯</button><span class="stock-status">${pendingReview(c)?'<span class="pill warn">待审价</span>':status(c)}</span></div>
     </article>`;
   }).join("")||'<p class="empty">暂无匹配的评级卡</p>';
+}
+function stockDetails(c){
+  const prices=[['门店售价','<span id="detail-shop-price">'+money(c.price)+'</span>'],['最近成交','<span id="stock-last-sale">'+marketFigure(c,"latest")+'</span>'],[dual('Change','升跌幅'),marketFigure(c,'change')],['柜面显示','<span id="detail-label-price">'+money(c.shown)+'</span>']];
+  const actions=role==='老板'?button("设置溢价 / 折扣","rule:"+c.id)+button("直接改价","edit:"+c.id,"primary"):"";
+  modal(realCard(c)?dual("Card details","卡牌詳情"):"评级卡详情",
+    '<div class="detailpic">'+thumbnail(c)+'<div><h3>'+esc(c.name)+' '+badge(c)+'</h3><p class="sub">'+(realCard(c)?'':'英版 · ')+esc(series(c))+' · '+esc(cardNumber(c))+' · '+esc(c.loc)+'</p><p class="sub">'+esc(identityText(c))+(c.cert?' · '+esc(c.cert):'')+'</p></div></div>'+
+    '<div class="details">'+prices.map(([label,value])=>'<div><small class="sub">'+label+'</small><b>'+value+'</b></div>').join('')+'</div>'+
+    '<div class="cardtitle"><b>定价规则</b><span class="pill">'+pct(c.markup)+'</span></div><p class="smallnote">'+(realCard(c)?dual('When a matching eBay sale rises against the previous sale day, the shop price increases if the adjusted price is higher.','同款 eBay 港幣成交價較上一個成交日上升時，若按此規則計算的新價高於店價，系統會自動調高店價。'):'同版同评级、同币种的成交创新高，按此规则自动上调。')+'</p><div class="actions">'+actions+'</div>'+
+    '<h3 style="margin-top:20px">'+dual("Recent sales","近期成交")+'</h3><ul class="sales" id="stock-ebay-sales">'+stockSaleRows(c)+'</ul>'+
+    (realCard(c)?'':button("模拟新成交","simulate:"+c.id,"fullwidth","play")),"detail",c.id);
+}
+function stockSaleRows(c){
+  const rows=CounterPrices.sales(c);
+  if(!rows.length)return '<li><span>'+esc(CounterPrices.lookupText(c))+'</span></li>';
+  return rows.map(r=>'<li><span>'+esc(r.date)+' · eBay</span><b>'+money(r.hkd)+'</b></li>').join('');
 }
 function setRevealed(row){
   for(const el of document.querySelectorAll(".stock-wrap")){
@@ -59,7 +87,7 @@ function homeScreen(){
   const c=byId(featured)||state.items[0];
   const total=state.items.reduce((n,c)=>n+c.price,0);
   const next=queue()[0];
-  const featuredPanel=c?`<article class="spot"><div><button class="cardname" data-act="detail:${c.id}">${esc(translate(c.name))}</button><small>${esc(cardNumber(c))} · ${esc(identityText(c))}</small><label>最近成交</label><b>${liveSalePrice(c)}</b><label>门店售价</label><b>${money(c.price)}</b>${realCard(c)?"":button("模拟成交","simulate:"+c.id,"primary")}</div>${slab(c)}</article>
+  const featuredPanel=c?`<article class="spot"><div><button class="cardname" data-act="detail:${c.id}">${esc(translate(c.name))}</button><small>${esc(cardNumber(c))} · ${esc(identityText(c))}</small><label>最近成交</label><b>${marketFigure(c,"latest")}</b><label>${dual("Change","升跌幅")}</label><b>${marketFigure(c,"change")}</b><label>门店售价</label><b>${money(c.price)}</b>${realCard(c)?"":button("模拟成交","simulate:"+c.id,"primary")}</div>${slab(c)}</article>
   <div class="stock-picker">${state.items.map(x=>`<button data-feature="${x.id}" aria-pressed="${x.id===c.id}">${esc(translate(x.name))}</button>`).join("")}</div>`:"";
   return `<div class="sectiontitle"><h1>${dual("Shop overview","店舖總覽")}</h1>${button("扫码入库","scan")}</div>
   <section class="summary"><small>${dual("Inventory value","庫存總值")}</small><strong>${money(total)}</strong><div>${state.items.length}${dual(" cards"," 張卡")}<button data-nav="review">${queue().length}${dual(" to review"," 張待審價")}</button><button data-nav="tag">${state.items.filter(x=>x.status==="待换签").length}${dual(" labels due"," 張待換簽")}</button></div></section>

@@ -17,6 +17,7 @@ const vm=require('node:vm');
     reprice(c,value){changed++;c.price=value},
     modal(title,body){html=body;form={stock:{value:stock.id},price:{value:''}}},$:()=>form,
     fetch:async(url,options)=>{
+      if(url.includes('/fx/JPY/'))return {ok:true,json:async()=>({date:'2026-12-06',base:'JPY',quote:'HKD',rate:0.048734})};
       if(url.endsWith('/collect')){ebayCalls++;ebayRequested=true}
       if(url.endsWith('/sync'))assert.equal(JSON.parse(options.body).items[0].cert,undefined);
       if(url.endsWith('/daily-open'))opened++;
@@ -75,5 +76,7 @@ const vm=require('node:vm');
   await interval();const fallback=rows()[1];
   assert.match(fallback,/HK\$178/);assert.match(fallback,/最近可用成交 · 2026-06-01/);
   assert.match(fallback,/較新記錄：議價成交金額未公開/);assert.doesNotMatch(fallback,/999/);
+  summary={...summary,current:369656,currency:'JPY',current_date:'2026-12-06',latest:{amount:325458,currency:'JPY',sold_at:'2026-12-06',source:'ebay-browser'}};
+  await interval();assert.equal(api.latestPrice(stock),'HK$15,860.87');
   console.log('UI: old sale prices, 100% rise, shop-price gap, daily idempotency, review acknowledgment, and HKD repricing passed.');
 })().catch(error=>{console.error(error);process.exitCode=1});

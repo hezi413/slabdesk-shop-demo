@@ -93,15 +93,16 @@ function read(){try{const x=JSON.parse(localStorage.getItem(key));if(x?.v===1&&A
 let state=read(),role="老板",page=location.hash==="#market"?"market":location.hash==="#labels"?"tag":location.hash==="#intake"?"intake":"home",sort="all",query="",dialog=null,detailId=null,toastTimer;
 const byId=id=>state.items.find(x=>x.id===id);
 function liveSalePrice(c){
- const sale=typeof SlabMarket==='undefined'?null:SlabMarket.reference(c)?.latest;
- if(!sale)return '—';
- return (sale.currency==='HKD'?'HK$':sale.currency==='USD'?'US$':esc(sale.currency)+' ')+Number(sale.amount).toLocaleString(language,{maximumFractionDigits:2});
+ return typeof SlabMarket==='undefined'?'—':SlabMarket.latestPrice(c);
 }
-function latest(c){return c.history.at(-1)?.amount??null}
-function delta(c){const last=c.history.at(-2)?.amount??latest(c);return last?(latest(c)-last)/last*100:0}
+function mobileMarketCard(c){return typeof CounterPrices!=="undefined"&&realCard(c)}
+function pendingReview(c){return !!c&&(mobileMarketCard(c)?CounterPrices.needsReview(c):c.pending)}
+function acknowledgeReview(c){if(mobileMarketCard(c))CounterPrices.acknowledge(c)}
+function latest(c){if(mobileMarketCard(c))return CounterPrices.latest(c);return c.history.at(-1)?.amount??null}
+function delta(c){if(mobileMarketCard(c))return CounterPrices.change(c);const last=c.history.at(-2)?.amount??latest(c);return last?(latest(c)-last)/last*100:0}
 function pct(n){return (n>0?"+":"")+Number(n.toFixed(1))+"%"}
 function suggested(c){return round(latest(c)*(1+c.markup/100))}
-function queue(){return state.items.filter(c=>c.pending)}
+function queue(){return state.items.filter(pendingReview)}
 function activity(msg){state.events.unshift({t:Date.now(),msg});state.events.length=Math.min(100,state.events.length)}
 function save(){try{localStorage.setItem(key,JSON.stringify(state));if(typeof ShopSync!=="undefined")ShopSync.changed()}catch{}}
 function toast(msg){clearTimeout(toastTimer);$("#toast").textContent=translate(msg);$("#toast").style.display="block";toastTimer=setTimeout(()=>$("#toast").style.display="none",2600)}
@@ -344,7 +345,7 @@ function sendLabel(c){
   if(c.mode==="电子"){c.shown=c.price;c.status="已同步"}
   else c.status="待换签"
 }
-function reprice(c,v,why){c.pending=false;const old=c.price;c.price=v;if(v!==old){sendLabel(c);activity(c.name+" · "+why+"，"+money(old)+" 改为 "+money(v)+"。")}else activity(c.name+" · "+why+"，保留 "+money(v)+"。")}
+function reprice(c,v,why){acknowledgeReview(c);c.pending=false;const old=c.price;c.price=v;if(v!==old){sendLabel(c);activity(c.name+" · "+why+"，"+money(old)+" 改为 "+money(v)+"。")}else activity(c.name+" · "+why+"，保留 "+money(v)+"。")}
 function trade(c,v,grade){if(realCard(c))return dual("Pricing pending","待接入行情");if(grade!==c.grade){activity(c.name+" · "+grade+" 成交 "+money(v)+"，与库存评级不同，已跳过。");return "评级不同，库存行情与售价均未改变"}const previous=latest(c),now=Date.now(),high=Math.max(...c.history.filter(h=>h.t>=now-30*86400000).map(h=>h.amount));c.history.push({t:now,amount:v});activity(c.name+" · 模拟成交 "+money(v));if(v>high&&suggested(c)>c.price){reprice(c,suggested(c),"30 日成交创新高自动调价");return "成交创新高，店价已调至 "+money(c.price)}if(v<previous){c.pending=true;activity(c.name+" · 已发送跌价提醒，店价仍为 "+money(c.price));return "已加入待审队列，店价保持 "+money(c.price)}if(v>previous)c.pending=false;return "已更新可比成交记录"}
 function bindSwipe(){const card=$("#swipe");if(!card)return;let start=null;card.onpointerdown=e=>{if(e.button!==0)return;start=[e.clientX,e.clientY];card.setPointerCapture(e.pointerId);card.style.transition="none"};function gesture(dx,dy){if(dy<0&&-dy>Math.abs(dx)&&-dy>48)return "edit";if(Math.abs(dx)>52&&Math.abs(dx)>Math.abs(dy))return dx>0?"accept":"keep";return ""}function clear(){start=null;card.style.transition="";card.style.transform="";card.querySelector(".swipehint").textContent=""}card.onpointermove=e=>{if(!start)return;const dx=e.clientX-start[0],dy=e.clientY-start[1];card.style.transform="translate("+Math.max(-80,Math.min(80,dx/2))+"px,"+Math.max(-55,Math.min(25,dy/2))+"px) rotate("+dx/40+"deg)";card.querySelector(".swipehint").textContent=translate(({edit:"修改",keep:"保留",accept:"同意"})[gesture(dx,dy)]||"")};card.onpointerup=e=>{if(!start)return;const g=gesture(e.clientX-start[0],e.clientY-start[1]);clear();if(g)act(g+":"+card.dataset.id)};card.onpointercancel=clear}
 function act(cmd){const [a,id]=cmd.split(":"),c=byId(id);if(["edit","rule","saveprice","saverule","accept","keep"].includes(a)&&role!=="老板")return toast("请切换至老板身份审价");
@@ -373,7 +374,7 @@ function act(cmd){const [a,id]=cmd.split(":"),c=byId(id);if(["edit","rule","save
  case "edit":case "rule":return priceModal(c,a==="rule");
  case "fill":$("#amount").value=id;return;
  case "trade":{const v=getAmount();if(v===null)return;toast(trade(c,v,$("#simgrade").value));break}
- case "accept":case "keep":if(!c?.pending)return;if(a==="accept")reprice(c,suggested(c),"老板同意建议价");else{c.pending=false;activity(c.name+" · 老板保留原价 "+money(c.price))}toast(a==="accept"?"已采用建议价":"已保留原价");break;
+ case "accept":case "keep":if(!pendingReview(c))return;if(a==="accept")reprice(c,suggested(c),"老板同意建议价");else{acknowledgeReview(c);c.pending=false;activity(c.name+" · 老板保留原价 "+money(c.price))}toast(a==="accept"?"已采用建议价":"已保留原价");break;
  case "saveprice":case "saverule":{const rule=a==="saverule",v=getAmount(rule);if(v===null)return;if(rule){c.markup=v;activity(c.name+" · 定价规则调整为 "+pct(v))}else reprice(c,v,"老板手动改价");toast("已保存");break}
  case "stockCamera":return startRealScan("stock");
  case "scan":return scan();

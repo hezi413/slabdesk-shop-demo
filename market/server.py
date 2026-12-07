@@ -126,6 +126,7 @@ class Market:
             db.executescript('''
               CREATE TABLE IF NOT EXISTS watches(id TEXT PRIMARY KEY, spec TEXT NOT NULL, active INTEGER DEFAULT 1, last_attempt REAL, last_success REAL, next_run REAL NOT NULL, message TEXT NOT NULL DEFAULT '等待首次采集', count INTEGER DEFAULT 1);
               CREATE TABLE IF NOT EXISTS sales(watch TEXT, item TEXT, sold TEXT, data TEXT NOT NULL, PRIMARY KEY(watch,item,sold));
+              CREATE TABLE IF NOT EXISTS fx_rates(currency TEXT, day TEXT, data TEXT NOT NULL, PRIMARY KEY(currency,day));
               CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, watch TEXT, started REAL, finished REAL, status TEXT, message TEXT);
               CREATE TABLE IF NOT EXISTS guard(id INTEGER PRIMARY KEY, paused INTEGER DEFAULT 0, reason TEXT DEFAULT '', last_request REAL DEFAULT 0);
@@ -214,7 +215,7 @@ class Market:
                 db.execute("INSERT OR REPLACE INTO settings VALUES(1,?)", (json.dumps(self.settings),))
                 if changed:db.execute("UPDATE watches SET next_run=? WHERE active=1 AND last_success IS NULL",(time.time(),))
 
-    def sync(self, inventory):
+    def sync(self, inventory, identity_overrides=()):
         if not isinstance(inventory,list) or len(inventory)>1000: raise ValueError("库存格式或数量无效")
         grouped={}
         for item in inventory:
@@ -231,6 +232,22 @@ class Market:
                     if saved.get("identity_override"):spec=saved
                 spec["stock_ids"]=stock_ids
                 db.execute("INSERT INTO watches(id,spec,next_run,count) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET spec=excluded.spec,active=1,count=excluded.count", (ident,json.dumps(spec,ensure_ascii=False),time.time(),len(stock_ids)))
+        for override in identity_overrides:
+            ident = override["id"]
+            if ident not in grouped:
+                continue
+            with self.lock, self.db() as db:
+                spec = json.loads(db.execute("SELECT spec FROM watches WHERE id=?", (ident,)).fetchone()[0])
+            if override["group"] != spec["group"]:
+                continue
+            fields = (("english_name", "en"), ("number", "number"), ("edition", "edition"), ("label", "label"))
+            if not spec.get("identity_error") and all((override.get(k) or "") == (spec.get(v) or "") for k,v in fields):
+                continue
+            try:
+                self.identity(ident, override)
+            except ValueError:
+                # A busy watch or invalid correction must not block the other inventory tasks.
+                continue
         self.queue_history()
 
     def identity(self, ident, data):
@@ -266,15 +283,35 @@ class Market:
             db.execute("UPDATE watches SET spec=?,last_success=NULL,next_run=?,message='匹配资料已更新，等待重新采集' WHERE id=?",(json.dumps(spec,ensure_ascii=False),time.time(),ident))
         self.queue_history(ident,True)
 
+    def fx_rate(self, currency, day):
+        sold = dt.date.fromisoformat(day)
+        if sold > dt.datetime.now(dt.timezone.utc).date():
+            raise ValueError("future sale date")
+        with self.db() as db:
+            row = db.execute("SELECT data FROM fx_rates WHERE currency=? AND day=?", (currency, day)).fetchone()
+        if row:
+            return json.loads(row[0])
+        start = (sold - dt.timedelta(days=7)).isoformat()
+        data = json.loads(fetch(f"https://api.frankfurter.dev/v2/rates?base={currency}&quotes=HKD&from={start}&to={day}"))
+        rates = [r for r in data if r.get("base")==currency and r.get("quote")=="HKD"
+                 and start <= r.get("date","") <= day and isinstance(r.get("rate"),(float,int)) and 0 < r["rate"] < float("inf")]
+        if not rates:
+            raise ValueError("historical rate unavailable")
+        fx = max(rates, key=lambda r:r["date"])
+        with self.db() as db:
+            db.execute("INSERT OR IGNORE INTO fx_rates VALUES(?,?,?)", (currency,day,json.dumps(fx)))
+            return json.loads(db.execute("SELECT data FROM fx_rates WHERE currency=? AND day=?", (currency,day)).fetchone()[0])
+
     def rows(self, watch):
         with self.db() as db:
             return [json.loads(r[0]) for r in db.execute("SELECT data FROM sales WHERE watch=? ORDER BY sold DESC",(watch,))]
 
-    def snapshot(self):
+    def snapshot(self, legacy=False):
         with self.lock, self.db() as db:
             watches=[]
             for w in db.execute("SELECT * FROM watches WHERE active=1 ORDER BY rowid"):
                 spec=json.loads(w["spec"]); rows=self.rows(w["id"])
+                if legacy:rows=[r for r in rows if r["currency"] in ("USD","HKD")]
                 # CGC label designations are separate comparables, never blend gold Pristine with Gem Mint.
                 comparable=[r for r in rows if r["group"]==spec["group"] and (not spec["group"].startswith("CGC-") or r.get("label")==spec["label"])]
                 summary=summarize(comparable)
@@ -358,6 +395,7 @@ class Market:
                 count=meta.get('result_count')
                 safe=dict(result_count=count if type(count) is int and 0<=count<=1000000 else None,
                           related_results=meta.get('related_results') is True,read_records=len(rows))
+                if 'photo_count' in meta:safe['photo_count']=sum(bool(isinstance(r,dict) and r.get('seller_image')) for r in rows)
                 db.execute("INSERT OR REPLACE INTO pages VALUES(?,?)",(job['id'],json.dumps(safe)))
         added,invalid=self.ingest(job["watch"],rows,"ebay-browser")
         with self.lock,self.db() as db:
@@ -435,7 +473,8 @@ class Market:
                 existing=db.execute("SELECT data FROM sales WHERE watch=? AND item=? AND sold=?",(ident,row["item_id"],row["sold_at"])).fetchone()
                 if existing:
                     old=json.loads(existing[0])
-                    if old.get("reason")!="店主人工核对" and row["evidence_version"]>old.get("evidence_version",0):
+                    improved_photo=row.get("seller_image") and row.get("seller_image")!=old.get("seller_image") and row["evidence_version"]>=old.get("evidence_version",0)
+                    if old.get("reason")!="店主人工核对" and (improved_photo or row["evidence_version"]>old.get("evidence_version",0)):
                         db.execute("UPDATE sales SET data=? WHERE watch=? AND item=? AND sold=?",(json.dumps(row,ensure_ascii=False),ident,row["item_id"],row["sold_at"]))
                     continue
                 db.execute("INSERT INTO sales VALUES(?,?,?,?)",(ident,row["item_id"],row["sold_at"],json.dumps(row,ensure_ascii=False)));added+=1
@@ -551,7 +590,7 @@ class Market:
 
     def link_cloud(self,data):
         host=str(data.get('host','')).rstrip('/');token=str(data.get('token',''))
-        if host!='https://slabpilot-sync.shawn-0318.workers.dev' or not re.fullmatch(r'[!-~]{8,500}',token):raise ValueError('请使用店铺共享服务及同步连接码')
+        if host not in ('https://slabpilot-sync.shawn-0318.workers.dev','https://slabpilot-store.slabpilot-hk-hezi413.workers.dev') or not re.fullmatch(r'[!-~]{8,500}',token):raise ValueError('请使用店铺共享服务及同步连接码')
         cfg=dict(host=host,token=token)
         with self.lock:
             if cfg!=self.cloud_config:
@@ -568,6 +607,25 @@ class Market:
             if len(payload)>8_000_000:raise ValueError('云端响应过大')
             return json.loads(payload)
 
+    def ebay_progress(self):
+        now=time.time()
+        result={}
+        with self.lock,self.db() as db:
+            guard=db.execute('SELECT paused FROM guard WHERE id=1').fetchone()
+            for row in db.execute("""SELECT w.id,w.next_run,w.last_success,j.status FROM watches w
+                    LEFT JOIN jobs j ON j.watch=w.id AND j.started=w.last_attempt
+                    WHERE w.active=1"""):
+                if row['status'] in ('browser-running','running'):
+                    status='running'
+                elif row['next_run']<=now or not row['status']:
+                    if guard['paused'] or not self.settings['daily']:status='paused'
+                    elif self.settings['provider']=='browser' and (not self.bridge_seen or now-self.bridge_seen>720):status='waiting'
+                    else:status='queued'
+                elif row['status']=='success':status='complete'
+                else:status='failed'
+                result[row['id']]=status
+        return result
+
     def cloud_bridge(self):
         """Outbound only. Cloud inventory drives the local eBay collector; no cookies leave Edge."""
         sent={};seen_resume=0
@@ -577,7 +635,8 @@ class Market:
                 remote=self.cloud_call('/bridge/pull')
                 items=remote.get('items');guard=remote.get('guard',{})
                 if not isinstance(items,list):continue
-                if items or remote.get('revision',0)>0:self.sync(items)
+                targets=items+remote.get('intake_queries',[])
+                if targets or remote.get('revision',0)>0 or 'intake_queries' in remote:self.sync(targets,remote.get('identity_overrides',()))
                 if remote.get('resume_at',0)>seen_resume:
                     self.resume();seen_resume=remote['resume_at']
                 with self.lock,self.db() as db:
@@ -589,21 +648,25 @@ class Market:
                     try:self.collect(ident,True);ack.append(ident)
                     except ValueError:pass
                 rows=[];hashes={}
+                progress=self.ebay_progress()
                 snapshot=self.snapshot()
                 for watch in snapshot['watches']:
                     for row in self.rows(watch['id']):
                         if row['source'] not in ('ebay-browser','ebay','fanatics-history'):continue
                         fingerprint=hashlib.sha256(json.dumps(row,sort_keys=True).encode()).hexdigest()
                         cache_key=watch['id']+row['id']
-                        if sent.get(cache_key)!=fingerprint and len(rows)<100:
+                        if sent.get(cache_key)!=fingerprint:
+                            if len(rows)>=100:
+                                if progress.get(watch['id'])=='complete':progress[watch['id']]='running'
+                                continue
                             rows.append(dict(watch=watch['id'],row=row));hashes[cache_key]=fingerprint
-                self.cloud_call('/bridge',dict(rows=rows,guard=snapshot['guard'],ack=ack))
+                self.cloud_call('/bridge',dict(rows=rows,guard=snapshot['guard'],ack=ack,ebay_progress=progress))
                 sent.update(hashes);self.cloud_seen=time.time()
             except (OSError,ValueError,urllib.error.URLError,KeyError,TypeError):
                 # Sync outage never clears a pause or discards the local database.
                 continue
 
-def serve(port,db_path):
+def serve(port,db_path,collector_only=False):
     market=Market(db_path)
     class Handler(SimpleHTTPRequestHandler):
         def __init__(self,*args,**kwargs):super().__init__(*args,directory=str(ROOT/"dist"),**kwargs)
@@ -628,13 +691,19 @@ def serve(port,db_path):
         def do_GET(self):
             if not self.allowed():return self.reply(403,dict(message="只接受本机访问"))
             path=urlsplit(self.path).path
+            if collector_only and path not in ('/api/market','/api/market/hkd','/api/market/browser-pairing'):
+                return self.reply(200 if path=='/' else 404,dict(service='SlabPilot personal collector'))
             if path.startswith('/api/shop/'):return self.cloud_proxy(path[len('/api/shop'):])
             if path=='/api/market/cloud-status':return self.reply(200,dict(configured=bool(market.cloud_config),host=market.cloud_config['host'] if market.cloud_config else None))
             if path=='/api/market/cloud-pairing':return self.reply(200,market.cloud_config or dict(host='https://slabpilot-sync.shawn-0318.workers.dev',token=''))
-            if path=="/api/market":return self.reply(200,market.snapshot())
+            fx=re.fullmatch(r"/api/market/fx/([A-Z]{3})/(\d{4}-\d\d-\d\d)",path)
+            if fx:
+                try:return self.reply(200,market.fx_rate(*fx.groups()))
+                except (ValueError,OSError,TypeError,AttributeError):return self.reply(503,dict(message="歷史匯率暫未取得"))
+            if path in ("/api/market","/api/market/hkd"):return self.reply(200,market.snapshot(legacy=path=="/api/market"))
             if path=="/api/market/browser-pairing":return self.reply(200,dict(token=market.browser_token))
-            match=re.fullmatch(r"/api/market/([a-f0-9]{20})/sales",path)
-            if match:return self.reply(200,dict(rows=market.rows(match[1])))
+            match=re.fullmatch(r"/api/market/(hkd/)?([a-f0-9]{20})/sales",path)
+            if match:return self.reply(200,dict(rows=[r for r in market.rows(match[2]) if match[1] or r["currency"] in ("HKD","USD")]))
             if path.startswith("/api/"):return self.reply(404,dict(message="此本地服务未配置该接口"))
             if "/server/" in path:return self.reply(404,dict(message="Not found"))
             return super().do_GET()
@@ -652,6 +721,7 @@ def serve(port,db_path):
                     if path.endswith("/claim"):return self.reply(200,dict(task=market.claim_browser()))
                     market.finish_browser(data);return self.reply(200,dict(ok=True))
                 except (ValueError,TypeError) as exc:return self.reply(400,dict(message=str(exc)))
+            if collector_only:return self.reply(403,dict(message='Collector accepts paired browser tasks only'))
             if origin and origin not in (f"http://127.0.0.1:{port}",f"http://localhost:{port}"):return self.reply(403,dict(message="来源无效"))
             if urlsplit(self.path).path=="/recognition/v1/cards/recognize":
                 # Preserve existing scan destination; the local port is not on the Worker's browser CORS allowlist.
@@ -707,4 +777,5 @@ def serve(port,db_path):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("--port",type=int,default=8765);parser.add_argument("--db",type=Path,default=ROOT/".local"/"market.sqlite3")
-    args=parser.parse_args();serve(args.port,args.db)
+    parser.add_argument("--collector-only",action="store_true")
+    args=parser.parse_args();serve(args.port,args.db,args.collector_only)

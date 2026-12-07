@@ -82,7 +82,7 @@ class Matching(unittest.TestCase):
         self.assertEqual(normalize({**sale(),"price_confirmed":False},CARDS[0],"test")["status"],"review")
         self.assertEqual(normalize(sale(title="Charizard 4/102 English unlimited holo PSA 10"),CARDS[1],"test")["status"],"excluded")
     def test_bad_price_date_currency(self):
-        for override in [dict(price=0),dict(price=float('nan')),dict(price=float('inf')),dict(currency="GBP"),dict(last_sold="tomorrow"),dict(item_id="xxx"),dict(last_sold=(NOW+dt.timedelta(days=3)).isoformat())]:
+        for override in [dict(price=0),dict(price=float('nan')),dict(price=float('inf')),dict(currency="$"),dict(last_sold="tomorrow"),dict(item_id="xxx"),dict(last_sold=(NOW+dt.timedelta(days=3)).isoformat())]:
             with self.assertRaises(ValueError):normalize({**sale(),**override},CARDS[0],"test")
     def test_old_single_sale_stays_visible_and_prior_sale_supplies_change(self):
         rows=[normalize(sale(n=1,days=180,price=200),CARDS[0],"test")]
@@ -248,6 +248,21 @@ class Tracking(unittest.TestCase):
         self.assertEqual(w["id"],self.ident)
         self.assertEqual(w["count"],2)
         self.assertIsNone(w["last_success"])
+    def test_shared_identity_is_applied_once_without_creating_a_new_watch(self):
+        card=dict(id='stock-pika',name='Pikachu',no='79/110',edition='2006 Pokemon EX Holon Phantoms',kind='psa',grade='PSA 10')
+        self.market.sync([card])
+        original=self.market.snapshot()['watches'][0]
+        self.assertIn('identity_error',original['spec'])
+        fixed=dict(id=original['id'],english_name='Pikachu',number='79/110',edition=card['edition']+' · English',group='PSA-10',label='')
+        with patch.object(self.market,'identity',wraps=self.market.identity) as apply:
+            self.market.sync([card],[fixed])
+            self.market.sync([card],[fixed])
+            apply.assert_called_once()
+        updated=self.market.snapshot()['watches'][0]
+        self.assertEqual(updated['id'],original['id'])
+        self.assertEqual(updated['spec']['edition'],fixed['edition'])
+        self.assertNotIn('identity_error',updated['spec'])
+
     def test_global_pause_persists_and_prevents_other_requests(self):
         self.market.pause("HTTP 403")
         with self.assertRaisesRegex(ValueError,"暂停"):self.market.collect(self.ident,True)

@@ -20,10 +20,12 @@ async function oneTask(){
     // Reuse an exact, already-open search when its URL is available under existing permissions.
     // This avoids another eBay request; never close a tab opened by the owner.
     const openTabs=await chrome.tabs.query({});
-    tab=openTabs.find(t=>t.url===task.url&&t.status==='complete');
-    if(!tab)for(const candidate of openTabs){
+    for(const candidate of openTabs){
       if(candidate.status!=='complete')continue;
-      try{if((await chrome.tabs.sendMessage(candidate.id,{type:'match-sold-page',url:task.url}))?.matched){tab=candidate;break}}catch{}
+      try{
+        const reader=await chrome.tabs.sendMessage(candidate.id,{type:'match-sold-page',url:task.url});
+        if(reader?.matched&&reader.reader==='0.3.3'){tab=candidate;break}
+      }catch{}
     }
     if(!tab){tab=await chrome.tabs.create({url:task.url,active:false});owned=true}
     if(owned)await new Promise((resolve,reject)=>{

@@ -5,10 +5,12 @@ const SlabMarket = (() => {
   const h=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&#39;"}[c]));
   const text=(zh,en)=>language==="en"?en:zh;
   const time=value=>value?new Date(value*1000).toLocaleString(language):"—";
-  const usd=(value,currency="USD")=>value==null?"—":(currency==="HKD"?"HK$":"US$")+Number(value).toLocaleString(language,{maximumFractionDigits:2});
+  const usd=(value,currency="USD")=>value==null?"—":(currency==="HKD"?"HK$":currency==="USD"?"US$":h(currency)+" ")+Number(value).toLocaleString(language,{maximumFractionDigits:2});
   const percent=value=>value==null?"—":(value>0?"+":"")+value.toFixed(1)+"%";
   const groupName=g=>g?.startsWith("raw-")?text("裸卡 ","Raw ")+g.slice(4):g?.replace("-"," ")||"—";
   async function api(path,body){
+    if(path==='')path='/hkd';
+    if(/^\/[a-f0-9]{20}\/sales$/.test(path))path='/hkd'+path;
     if(typeof ShopSync!=="undefined"&&ShopSync.configured())return ShopSync.api('/market'+path,body);
     if(typeof location!=="undefined"&&location.hostname==='slabpilot.invalid')throw Error(text('请在共享连接设置填写店舖連線碼','Enter the shop token in shared connection settings'));
     const response=await fetch("/api/market"+path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(12000)});
@@ -44,14 +46,17 @@ const SlabMarket = (() => {
     return text("行情服務仍未接受這份完整資料。請店舖管理員更新行情服務。","The market service still rejects these complete details. Ask the shop administrator to update the service.");
   }
   async function refresh(reportFailure=false){
-    try{const next=await api("");if(!languageTools&&next.watches.some(w=>w.spec?.identity_error||legacyFields.test(w.message)||legacyFields.test(w.history?.message)))languageTools=await loadCardLanguages();const changed=JSON.stringify({...next,server_time:0})!==JSON.stringify(snapshot?{...snapshot,server_time:0}:null);snapshot=next;errorMessage="";if(changed&&(page==="market"||page==="home"))render();return next}
+    try{const next=await api("");
+      const oldRateCount=fxRates.size;
+      await Promise.all(next.watches.flatMap(w=>[loadRate(latestSale(w.summary)),loadRate(w.summary.previous!=null?{currency:w.summary.currency,sold_at:w.summary.previous_date}:null)]));
+      if(!languageTools&&next.watches.some(w=>w.spec?.identity_error||legacyFields.test(w.message)||legacyFields.test(w.history?.message)))languageTools=await loadCardLanguages();const changed=JSON.stringify({...next,server_time:0})!==JSON.stringify(snapshot?{...snapshot,server_time:0}:null);snapshot=next;errorMessage="";if((changed||fxRates.size!==oldRateCount)&&['market','home','stock'].includes(page))render();return next}
     catch(e){errorMessage=e.message;if(page==="market"||page==="home")render();if(reportFailure===true)throw e}
   }
   function watchFor(c){return snapshot?.watches.find(w=>w.spec.stock_ids.includes(c.id))}
   function cell(c){
     const w=watchFor(c);
     if(!w)return '<span class="sub">'+text("等待建立跟蹤","Tracking pending")+'</span>';
-    const s=w.summary,label=w.busy?text("採集中","Collecting"):w.spec.identity_error?identityNotice(w.spec,w.spec.identity_error):s.alert?text("行情變動 ","Price move ")+percent(s.change):s.current!=null?usd(s.current,s.currency):text("等待成交資料","Awaiting sales");
+    const s=w.summary,label=w.busy?text("採集中","Collecting"):w.spec.identity_error?identityNotice(w.spec,w.spec.identity_error):s.alert?text("行情變動 ","Price move ")+percent(s.change):s.current!=null?hkdPrice(latestSale(s)):text("等待成交資料","Awaiting sales");
     return '<button class="textbtn" data-act="market:'+w.id+'">'+h(label)+'</button>';
   }
   const shopDay=ms=>new Date(ms+8*3600000).toISOString().slice(0,10);
@@ -61,7 +66,41 @@ const SlabMarket = (() => {
     window.dispatchEvent(new Event('slab-market-ready'));
   }
   const date=value=>value?String(value).slice(0,10):'—';
-  const shopReference=w=>w?.summary.current==null?null:w.summary.currency==='HKD'?w.summary.current:snapshot?.settings.usd_hkd?w.summary.current*snapshot.settings.usd_hkd:null;
+  const fxRates=new Map(),fxRequests=new Map(),fxRetry=new Map();
+  function latestSale(s){
+    return s?.latest||(s?.current!=null?{amount:s.current,currency:s.currency,sold_at:s.current_date}:null);
+  }
+  const rateKey=r=>r.currency+'/'+date(r.sold_at);
+  function rateFor(r){
+    if(!r)return null;
+    return r.currency==='HKD'?{rate:1,date:date(r.sold_at)}:fxRates.get(rateKey(r));
+  }
+  function hkdAmount(r){
+    const fx=rateFor(r);
+    return fx&&r.amount!=null?Math.round(r.amount*fx.rate*100)/100:null;
+  }
+  function hkdPrice(r){
+    if(!r||r.amount==null)return '—';
+    const amount=hkdAmount(r);
+    return amount==null?text('待換算港幣','HKD rate pending')+' ('+usd(r.amount,r.currency)+')':usd(amount,'HKD');
+  }
+  async function loadRate(r){
+    if(!r?.sold_at||!r.currency||rateFor(r))return;
+    const key=rateKey(r);
+    if(!/^[A-Z]{3}\/\d{4}-\d{2}-\d{2}$/.test(key)||Date.now()<(fxRetry.get(key)||0))return;
+    if(fxRequests.has(key))return fxRequests.get(key);
+    const request=api('/fx/'+key).then(fx=>{
+      if(fx.base!==r.currency||fx.quote!=='HKD'||!Number.isFinite(fx.rate)||fx.rate<=0||!fx.date||fx.date>date(r.sold_at))throw Error('Invalid rate');
+      fxRates.set(key,fx);
+    }).catch(()=>fxRetry.set(key,Date.now()+60000)).finally(()=>fxRequests.delete(key));
+    fxRequests.set(key,request);
+    return request;
+  }
+  function fxNote(r){
+    const fx=rateFor(r);
+    return usd(r.amount,r.currency)+(r.currency!=='HKD'&&fx?' · 1 '+h(r.currency)+' = HK$'+h(fx.rate)+' · Frankfurter · '+h(fx.date):'');
+  }
+  const shopReference=w=>hkdAmount(latestSale(w?.summary));
   function needsReview(c,w=watchFor(c)){
     if(!w||w.summary.current==null)return false;
     if(c.marketReview?.reference_key===w.summary.reference_key&&c.marketReview?.shop_price===c.price)return false;
@@ -113,13 +152,14 @@ const SlabMarket = (() => {
   }
   function earlierSale(w){
     const latest=w?.summary.latest;
-    if(!latest||!(Date.parse(w.pending_latest?.sold_at)>Date.parse(latest.sold_at)))return '';
-    return '<b>'+usd(latest.amount,latest.currency)+'</b><div class="meta">'+text('最近可用成交','Latest eligible sale')+' · '+h(date(latest.sold_at))+(latest.url?' · <a target="_blank" rel="noopener noreferrer" href="'+h(latest.url)+'">'+h(latest.venue||text('成交原頁','Sale record'))+'</a>':'')+'</div>'+
-      '<div class="meta">'+text('較新記錄：','Newer record: ')+h(reviewReason(w.pending_latest))+'</div>';
+    if(!latest)return '';
+    const newer=Date.parse(w.pending_latest?.sold_at)>Date.parse(latest.sold_at);
+    return '<b>'+hkdPrice(latest)+'</b><div class="meta">'+text('最近可用成交','Latest eligible sale')+' · '+h(date(latest.sold_at))+(latest.url?' · <a target="_blank" rel="noopener noreferrer" href="'+h(latest.url)+'">'+h(latest.venue||(latest.source?.startsWith('ebay')?'eBay':text('成交原頁','Sale record')))+'</a>':'')+'</div>'+
+      (newer?'<div class="meta">'+text('較新記錄：','Newer record: ')+h(reviewReason(w.pending_latest))+'</div>':'');
   }
   function priceCell(c){
     const w=watchFor(c),s=w?.summary;
-    const markup=(s?.current!=null?'<b>'+usd(s.current,s.currency)+'</b><div class="meta">'+date(s.current_date)+' · '+s.age_days+text(' 天前',' days ago')+' · '+s.current_count+text(' 筆',' sales')+'</div>'+referenceSource(s):'<span class="sub">'+(w?.pending_latest?h(reviewReason(w.pending_latest)):text('尚未取得參考價','No reference yet'))+'</span>'+(w?.pending_latest?'<div class="meta">'+date(w.pending_latest.sold_at)+' · '+text('頁面標價（非成交價） ','Listing amount (not sale price) ')+usd(w.pending_latest.amount,w.pending_latest.currency)+'</div>':''));
+    const markup=(s?.current!=null?'<b>'+hkdPrice(latestSale(s))+'</b><div class="meta">'+date(s.current_date)+' · '+s.age_days+text(' 天前',' days ago')+' · '+s.current_count+text(' 筆',' sales')+'</div>'+referenceSource(s):'<span class="sub">'+(w?.pending_latest?h(reviewReason(w.pending_latest)):text('尚未取得參考價','No reference yet'))+'</span>'+(w?.pending_latest?'<div class="meta">'+date(w.pending_latest.sold_at)+' · '+text('頁面標價（非成交價） ','Listing amount (not sale price) ')+usd(w.pending_latest.amount,w.pending_latest.currency)+'</div>':''));
     return (earlierSale(w)||markup)+historyStatus(w);
   }
   function moveCell(c){
@@ -135,23 +175,23 @@ const SlabMarket = (() => {
       '<div class="band">'+[[text('需要核對店價','Review shop price'),candidates.length],[text('已有參考價','With reference price'),watches.filter(w=>w.summary.current!=null).length],[text('今日已嘗試檢查','Checked today'),checked+' / '+watches.length]].map(([a,b])=>'<div class="metric"><div><small>'+a+'</small><div class="num">'+b+'</div></div></div>').join('')+'</div>'+
       (snapshot.guard?.paused?'<p class="market-banner">'+text('採集保護性暫停：','Collection paused: ')+h(snapshot.guard.reason)+' <button class="btn" data-market="resume">'+text('檢查後恢復','Review and resume')+'</button></p>':'')+
       (errorMessage?'<p class="err">'+h(errorMessage)+'</p>':'')+
-      (candidates.length?'<div class="market-review-list">'+candidates.sort((a,b)=>(watchFor(b).summary.change||0)-(watchFor(a).summary.change||0)).map(c=>{const w=watchFor(c),s=w.summary,ref=shopReference(w);return '<article class="market-review-item"><div><b>'+h(c.name)+' · '+h(groupName(w.spec.group))+'</b><p>'+text('店價 ','Shop ')+money(c.price)+' · '+text('線上參考 ','Online reference ')+usd(s.current,s.currency)+' <b class="'+(s.change>=0?'pos':'neg')+'">'+percent(s.change)+'</b></p><small>'+text('成交日期 ','Sale date ')+date(s.current_date)+' · '+s.age_days+text(' 天前',' days ago')+(ref!=null&&c.price<ref*.95?' · '+text('店價低於參考，優先核價','Shop below reference: review first'):'')+'</small></div><button class="btn primary" data-act="market:'+w.id+'">'+text('核對並調價','Review price')+'</button></article>'}).join('')+'</div>':'<p>'+text('目前沒有新的調價提醒。下方保留每張卡最近的參考價格；金額待核實的記錄會明確標示。','No new pricing review. Latest references remain below; unverified amounts are labelled.')+'</p>')+
-      (snapshot.settings.provider==='browser'?'<p class="meta">'+text(snapshot.bridge?.connected?'瀏覽器採集已連接':'等待瀏覽器採集連接',snapshot.bridge?.connected?'Browser collector connected':'Waiting for browser collector')+'</p>':'')+'<p class="smallnote">'+text('參考成交可能較舊，同日多筆取中位數；漲跌比較上一個成交日。不同版本、評級與裸卡卡況分開。僅提醒，改價由店主確認。','Sales may be old. Same-day sales use their median; changes compare the preceding sale date. Variants, grades and raw conditions stay separate. Price changes require owner approval.')+'</p></section>';
+      (candidates.length?'<div class="market-review-list">'+candidates.sort((a,b)=>(watchFor(b).summary.change||0)-(watchFor(a).summary.change||0)).map(c=>{const w=watchFor(c),s=w.summary,ref=shopReference(w);return '<article class="market-review-item"><div><b>'+h(c.name)+' · '+h(groupName(w.spec.group))+'</b><p>'+text('店價 ','Shop ')+money(c.price)+' · '+text('線上參考 ','Online reference ')+hkdPrice(latestSale(s))+' <b class="'+(s.change>=0?'pos':'neg')+'">'+percent(s.change)+'</b></p><small>'+text('成交日期 ','Sale date ')+date(s.current_date)+' · '+s.age_days+text(' 天前',' days ago')+(ref!=null&&c.price<ref*.95?' · '+text('店價低於參考，優先核價','Shop below reference: review first'):'')+'</small></div><button class="btn primary" data-act="market:'+w.id+'">'+text('核對並調價','Review price')+'</button></article>'}).join('')+'</div>':'<p>'+text('目前沒有新的調價提醒。下方保留每張卡最近的參考價格；金額待核實的記錄會明確標示。','No new pricing review. Latest references remain below; unverified amounts are labelled.')+'</p>')+
+      (snapshot.settings.provider==='browser'?'<p class="meta">'+text(snapshot.bridge?.connected?'瀏覽器採集已連接':'等待瀏覽器採集連接',snapshot.bridge?.connected?'Browser collector connected':'Waiting for browser collector')+'</p>':'')+'<p class="smallnote">'+text('參考成交可能較舊，列表顯示最近一筆可用成交的港幣金額；漲跌按同口徑每日中位數比較。不同版本、評級與裸卡卡況分開。僅提醒，改價由店主確認。','Sales may be old. Latest prices show individual sales in HKD. Trends compare daily medians on the same currency and price basis. Variants, grades and raw conditions stay separate. Price changes require owner approval.')+'</p></section>';
   }
   function view(){
     if(!snapshot)return dashboard();
     const watches=snapshot.watches;
     const w=watches.find(x=>x.id===selected)||watches[0];if(w)selected=w.id;
     return '<div data-literal class="market-view"><div class="heading"><div><h1>'+text('庫存最新行情','Latest inventory prices')+'</h1><p class="sub">'+text('看最近成交、發現漲跌、核對店價','Latest sales, market moves and shop pricing')+'</p></div></div>'+dashboard()+
-      '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr>'+[text('卡款 / 版本','Card / variant'),text('卡況 / 評級','Condition / grade'),text('最新成交參考','Latest reference'),text('較上次成交','vs prior sale date'),text('成交日期','Sale date'),text('下次檢查','Next check'),text('採集狀態','Collector status')].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+watches.map(x=>'<tr class="market-watch '+(x.id===selected?'selected':'')+'" data-watch="'+x.id+'" tabindex="0"><td><b>'+h(x.spec.name)+'</b><div class="meta">'+h(x.spec.edition)+'</div></td><td>'+h(groupName(x.spec.group))+'</td><td>'+(earlierSale(x)||usd(x.summary.current,x.summary.currency)+referenceSource(x.summary))+(x.summary.current==null&&x.pending_latest?'<div class="meta">'+h(reviewReason(x.pending_latest))+'</div>':'')+'</td><td class="'+(x.summary.change>0?'pos':'neg')+'">'+percent(x.summary.change)+'</td><td>'+date(x.summary.current_date)+(x.summary.age_days!=null?'<div class="meta">'+x.summary.age_days+text(' 天前',' days ago')+'</div>':'')+'</td><td>'+h(snapshot.settings.daily?time(x.next_run):text('已暫停','Paused'))+'</td><td>'+collectionStatus(x)+'</td></tr>').join('')+'</tbody></table></div></section>'+(w?detail(w):'')+'<details class="panel"><summary>'+text('採集紀錄','Collection log')+'</summary>'+snapshot.jobs.map(j=>'<p>'+h(time(j.started))+' · '+h(j.status)+' · '+h(j.message)+'</p>').join('')+'</details></div>';
+      '<section class="panel"><div class="tablewrap"><table class="table"><thead><tr>'+[text('卡款 / 版本','Card / variant'),text('卡況 / 評級','Condition / grade'),text('最新成交參考','Latest reference'),text('較上次成交','vs prior sale date'),text('成交日期','Sale date'),text('下次檢查','Next check'),text('採集狀態','Collector status')].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+watches.map(x=>'<tr class="market-watch '+(x.id===selected?'selected':'')+'" data-watch="'+x.id+'" tabindex="0"><td><b>'+h(x.spec.name)+'</b><div class="meta">'+h(x.spec.edition)+'</div></td><td>'+h(groupName(x.spec.group))+'</td><td>'+(earlierSale(x)||hkdPrice(latestSale(x.summary))+referenceSource(x.summary))+(x.summary.current==null&&x.pending_latest?'<div class="meta">'+h(reviewReason(x.pending_latest))+'</div>':'')+'</td><td class="'+(x.summary.change>0?'pos':'neg')+'">'+percent(x.summary.change)+'</td><td>'+date(x.summary.current_date)+(x.summary.age_days!=null?'<div class="meta">'+x.summary.age_days+text(' 天前',' days ago')+'</div>':'')+'</td><td>'+h(snapshot.settings.daily?time(x.next_run):text('已暫停','Paused'))+'</td><td>'+collectionStatus(x)+'</td></tr>').join('')+'</tbody></table></div></section>'+(w?detail(w):'')+'<details class="panel"><summary>'+text('採集紀錄','Collection log')+'</summary>'+snapshot.jobs.map(j=>'<p>'+h(time(j.started))+' · '+h(j.status)+' · '+h(j.message)+'</p>').join('')+'</details></div>';
   }
   function detail(w){
     const s=w.summary,cfg=snapshot.settings;
     const currentDate=s.current_date?date(s.current_date)+' · '+s.age_days+text(' 天前',' days ago')+' · '+s.current_count+text(' 筆',' sales'):'—';
     const pending=w.pending_latest;
     return '<section class="panel market-detail"><div class="panelhead"><div><h2>'+h(w.spec.name)+' · '+h(groupName(w.spec.group))+'</h2><p class="meta">'+text('上次成功檢查：','Last successful check: ')+h(time(Math.max(w.last_success||0,w.history?.last_success||0)))+'</p></div><div class="actions">'+[['history',text('查詢歷史成交','Query sale history')],['collect',text('檢查 eBay','Check eBay')],['sales',text('成交記錄 / 核對','Sales / verify')],['identity',text('匹配資料','Identity')],['import',text('匯入記錄','Import records')]].map(([a,b])=>'<button class="btn" data-market="'+a+'">'+b+'</button>').join('')+'</div></div>'+
-      historyStatus(w)+'<div class="details">'+[[text('最新成交參考','Latest sale reference'),usd(s.current,s.currency)],[text('成交日期','Sale date'),currentDate],[text('上一成交日參考','Prior sale date reference'),usd(s.previous,s.currency)+(s.previous!=null?' · '+s.previous_count+text(' 筆',' sales'):'')],[text('價格變動','Price move'),percent(s.change)]].map(([a,b])=>'<div><small>'+a+'</small><b>'+b+'</b></div>').join('')+'</div>'+
-      (s.latest?'<p>'+text('最近一筆成交：','Latest individual sale: ')+usd(s.latest.amount,s.latest.currency)+' · '+h(time(Date.parse(s.latest.sold_at)/1000))+'</p>':'')+
+      historyStatus(w)+'<div class="details">'+[[text('最新成交參考','Latest sale reference'),hkdPrice(latestSale(s))],[text('成交日期','Sale date'),currentDate],[text('上一成交日參考','Prior sale date reference'),hkdPrice({amount:s.previous,currency:s.currency,sold_at:s.previous_date})+(s.previous!=null?' · '+s.previous_count+text(' 筆',' sales'):'')],[text('價格變動','Price move'),percent(s.change)]].map(([a,b])=>'<div><small>'+a+'</small><b>'+b+'</b></div>').join('')+'</div>'+
+      (s.latest?'<p>'+text('最近一筆成交：','Latest individual sale: ')+hkdPrice(s.latest)+' · '+fxNote(s.latest)+' · '+h(time(Date.parse(s.latest.sold_at)/1000))+'</p>':'')+
       (s.previous!=null?'<p>'+text('比較日期：','Compared dates: ')+date(s.previous_date)+' → '+date(s.current_date)+text('；同日多筆取中位數。','; same-day sales use the median.')+'</p>':'')+
       (s.current==null?'<p class="market-banner">'+text('尚未取得可用成交金額；不會填入模擬價格。','No usable sale amount yet; no simulated price is substituted.')+'</p>':'<p class="market-banner">'+h(s.basis_label)+' · '+text('歷史成交不因時間較舊而隱藏；請結合成交日期核價。','Historical prices stay visible. Check their dates when pricing.')+'</p>')+
       referenceSource(s)+(s.current_sources||[]).filter(r=>['historical-archive','fanatics-history'].includes(r.source)).map(r=>'<p class="smallnote">'+h(r.provenance_note)+' · '+text('資料核對日：','Evidence checked: ')+h(r.checked_on)+(r.certificate?' · PSA #'+h(r.certificate):'')+'</p>').join('')+
@@ -260,24 +300,36 @@ const SlabMarket = (() => {
   }
   async function sales(w){
     const data=await api('/'+w.id+'/sales');
-    modal(text("成交記錄與匹配依據","Sales and matching evidence"),'<div data-literal><p class="smallnote">'+text("只有同版本、同卡況／評級的已納入記錄參與計算。點開原連結核對後，可人工確認或排除。","Only included sales matching the exact variant and condition/grade are used. Check original listings before verifying.")+'</p><div class="market-sales">'+data.rows.map(r=>'<article class="market-sale"><a target="_blank" rel="noopener noreferrer" href="'+h(r.url)+'">'+h(r.title)+'</a><p>'+usd(r.amount,r.currency)+' · '+h(r.sold_at.slice(0,10))+' · '+h(groupName(r.group))+' · '+h(r.venue||r.source)+' · '+h(r.sale_format||'unknown')+' · '+(r.bids||0)+' bids<br>'+text("運費：","Shipping: ")+usd(r.shipping,r.currency)+'</p><p><span class="pill">'+h(r.status)+'</span> '+h(r.reason)+(r.source==='historical-archive'?' · '+h(r.price_basis==='fanatics_premium'?'含买家佣金':'平台 Sold 金额，佣金未单独核实'):'')+(r.price_basis==="displayed_conversion"?' · '+text("換算展示參考價；付款未核實","Converted reference quote; actual payment not verified"):'')+'</p><button class="btn" data-verify="'+h(r.id)+'">'+text("人工核對","Verify")+'</button> <button class="btn" data-exclude="'+h(r.id)+'">'+text("排除","Exclude")+'</button></article>').join('')+(data.rows.length?'':'<p>'+text("尚無成交。採集成功或匯入真實記錄後顯示；不會填入演示價格。","No sales yet. Collect or import real records; demo prices are never inserted here.")+'</p>')+'</div></div>',"marketSales");
+    const fxCell=(r,i)=>'<span data-sale-fx="'+i+'">'+hkdPrice(r)+' · '+fxNote(r)+'</span>';
+    modal(text("成交記錄與匹配依據","Sales and matching evidence"),'<div data-literal><p class="smallnote">'+text("只有同版本、同卡況／評級的已納入記錄參與計算。點開原連結核對後，可人工確認或排除。","Only included sales matching the exact variant and condition/grade are used. Check original listings before verifying.")+'</p><div class="market-sales">'+data.rows.map((r,i)=>'<article class="market-sale"><a target="_blank" rel="noopener noreferrer" href="'+h(r.url)+'">'+h(r.title)+'</a><p>'+fxCell(r,i)+' · '+h(r.sold_at.slice(0,10))+' · '+h(groupName(r.group))+' · '+h(r.venue||r.source)+' · '+h(r.sale_format||'unknown')+' · '+(r.bids||0)+' bids'+'</p><p><span class="pill">'+h(r.status)+'</span> '+h(r.reason)+(r.source==='historical-archive'?' · '+h(r.price_basis==='fanatics_premium'?'含买家佣金':'平台 Sold 金额，佣金未单独核实'):'')+(r.price_basis==="displayed_conversion"?' · '+text("換算展示參考價；付款未核實","Converted reference quote; actual payment not verified"):'')+'</p><button class="btn" data-verify="'+h(r.id)+'">'+text("人工核對","Verify")+'</button> <button class="btn" data-exclude="'+h(r.id)+'">'+text("排除","Exclude")+'</button></article>').join('')+(data.rows.length?'':'<p>'+text("尚無成交。採集成功或匯入真實記錄後顯示；不會填入演示價格。","No sales yet. Collect or import real records; demo prices are never inserted here.")+'</p>')+'</div></div>',"marketSales");
+    const cells=Array.from(document.querySelectorAll('[data-sale-fx]'));
+    async function fillRates(){
+      for(let i=0;i<cells.length&&cells[i].isConnected;i+=6){
+        await Promise.all(cells.slice(i,i+6).map(async cell=>{
+          const r=data.rows[Number(cell.dataset.saleFx)];
+          await loadRate(r);
+          if(cell.isConnected)cell.innerHTML=hkdPrice(r)+' · '+fxNote(r);
+        }));
+      }
+    }
+    void fillRates();
     document.querySelectorAll('[data-verify]').forEach(b=>b.onclick=()=>verify(w,data.rows.find(r=>r.id===b.dataset.verify)));
     document.querySelectorAll('[data-exclude]').forEach(b=>b.onclick=async()=>{try{await api('/review',{id:w.id,sale_id:b.dataset.exclude,action:'exclude'});await refresh();await sales(w)}catch(e){error(e.message)}});
   }
   function verify(w,r){
     const groups=['raw-NM','raw-LP','raw-MP','raw-HP','raw-DMG',...['PSA','CGC'].flatMap(org=>['1','1.5','2','2.5','3','3.5','4','4.5','5','5.5','6','6.5','7','7.5','8','8.5','9','9.5','10'].map(g=>org+'-'+g))];
-    modal(text("確認可比成交","Verify comparable sale"),'<form id="market-verify" data-literal><p>'+h(r.title)+'</p><p>'+usd(r.amount,r.currency)+' · '+h(r.sold_at.slice(0,10))+'</p><label>'+text("卡況／評級","Condition / grade")+'<select class="field" name="group">'+groups.map(g=>'<option '+(g===r.group?'selected':'')+'>'+g+'</option>').join('')+'</select></label><label>CGC label<select class="field" name="label"><option value="">—</option>'+['pristine','gem-mint','legacy-perfect','legacy-gem-mint'].map(l=>'<option '+(l===r.label?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label><input required type="checkbox"> '+text("我已核對原成交，確認是同卡名、卡號、版本、語言，且以上金額為實際單張成交價。","I checked the original sale: exact card, number, variant, language, and actual price for a single card.")+'</label><div class="actions"><button class="btn primary">'+text("確認納入","Include verified sale")+'</button></div></form>',"marketVerify");
+    modal(text("確認可比成交","Verify comparable sale"),'<form id="market-verify" data-literal><p>'+h(r.title)+'</p><p>'+hkdPrice(r)+' · '+fxNote(r)+' · '+h(r.sold_at.slice(0,10))+'</p><label>'+text("卡況／評級","Condition / grade")+'<select class="field" name="group">'+groups.map(g=>'<option '+(g===r.group?'selected':'')+'>'+g+'</option>').join('')+'</select></label><label>CGC label<select class="field" name="label"><option value="">—</option>'+['pristine','gem-mint','legacy-perfect','legacy-gem-mint'].map(l=>'<option '+(l===r.label?'selected':'')+'>'+l+'</option>').join('')+'</select></label><label><input required type="checkbox"> '+text("我已核對原成交，確認是同卡名、卡號、版本、語言，且以上金額為實際單張成交價。","I checked the original sale: exact card, number, variant, language, and actual price for a single card.")+'</label><div class="actions"><button class="btn primary">'+text("確認納入","Include verified sale")+'</button></div></form>',"marketVerify");
     $('#market-verify').onsubmit=async e=>{e.preventDefault();try{await api('/review',{id:w.id,sale_id:r.id,action:'include',group:e.target.group.value,label:e.target.label.value||null});await refresh();await sales(w)}catch(e){error(e.message)}};
   }
   function importDialog(w){
-    modal(text("匯入真實成交 JSON","Import real sales JSON"),'<form id="market-import" data-literal><p>'+text("可匯入你已取得的成交記錄。匯入不會冒充爬取成功，也不會更改每日任務的成功時間。","Import existing sales records. Imports never count as a successful crawl or change the last-success time.")+'</p><p class="meta">'+text("欄位：item_id、title、price（USD）、last_sold（ISO 日期）、shipping_cost（可為 null）、price_confirmed（確認實際成交價後才設 true）。CGC 可附 label。","Fields: item_id, title, price (USD), last_sold (ISO date), shipping_cost (or null), price_confirmed (true only when verified). CGC may include label.")+'</p><label>JSON<textarea required class="field" rows="10" name="records" placeholder="[]"></textarea></label><button class="btn primary">'+text("匯入並匹配","Import and match")+'</button></form>',"marketImport");
+    modal(text("匯入真實成交 JSON","Import real sales JSON"),'<form id="market-import" data-literal><p>'+text("可匯入你已取得的成交記錄。匯入不會冒充爬取成功，也不會更改每日任務的成功時間。","Import existing sales records. Imports never count as a successful crawl or change the last-success time.")+'</p><p class="meta">'+text("欄位：item_id、title、price、currency（三位幣種代碼）、last_sold（ISO 日期）、price_confirmed（確認實際成交價後才設 true）。CGC 可附 label。","Fields: item_id, title, price, currency (three-letter code), last_sold (ISO date), price_confirmed (true only when verified). CGC may include label.")+'</p><label>JSON<textarea required class="field" rows="10" name="records" placeholder="[]"></textarea></label><button class="btn primary">'+text("匯入並匹配","Import and match")+'</button></form>',"marketImport");
     $('#market-import').onsubmit=async e=>{e.preventDefault();try{const data=await api('/import',{id:w.id,items:JSON.parse(e.target.records.value)});closeModal();await refresh();toast(text('新增 '+data.added+' 筆；無效 '+data.invalid+' 筆','Added '+data.added+'; invalid '+data.invalid))}catch(e){error(e.message)}};
   }
   function price(w){
     if(role!=="老板")return toast(text('請切換至店主身份','Switch to owner'));
     const cards=state.items.filter(c=>w.spec.stock_ids.includes(c.id));
     const ref=shopReference(w);
-    modal(text('核對並調整店價','Review and adjust shop price'),'<form id="market-price" data-literal><p>'+text('最新參考：','Latest reference: ')+usd(w.summary.current,w.summary.currency)+' · '+date(w.summary.current_date)+'</p><p>'+text('參考成交可能較舊，HKD 換算展示價可能含匯率影響。建議價依參考價及庫存溢價填入，可修改後確認。沒有可靠參考價時，由你自行填寫店價。','Sales may be old; converted HKD quotes may include FX effects. A reference plus stock markup can prefill a suggestion. Review and edit it; enter your own price if no reliable reference exists.')+'</p><label>'+text('選擇庫存','Stock entry')+'<select class="field" name="stock">'+cards.map(c=>'<option value="'+h(c.id)+'">'+h(c.loc)+' · '+money(c.price)+'</option>').join('')+'</select></label><label>'+text('確認店價（HK$）','Shop price (HK$)')+'<input required class="field" name="price" type="number" min="0.01" max="99999999" step="0.01"></label><button class="btn primary">'+text('確認更新店價與價簽','Confirm shop price and label')+'</button></form>',"marketPrice");
+    modal(text('核對並調整店價','Review and adjust shop price'),'<form id="market-price" data-literal><p>'+text('最新參考：','Latest reference: ')+hkdPrice(latestSale(w.summary))+' · '+date(w.summary.current_date)+'</p><p>'+text('參考價按成交日期折算港幣。建議價依參考價及庫存溢價填入，可修改後確認。沒有可靠參考價時，由你自行填寫店價。','References use historical HKD rates. A reference plus stock markup can prefill a suggestion. Review and edit it; enter your own price if no reliable reference exists.')+'</p><label>'+text('選擇庫存','Stock entry')+'<select class="field" name="stock">'+cards.map(c=>'<option value="'+h(c.id)+'">'+h(c.loc)+' · '+money(c.price)+'</option>').join('')+'</select></label><label>'+text('確認店價（HK$）','Shop price (HK$)')+'<input required class="field" name="price" type="number" min="0.01" max="99999999" step="0.01"></label><button class="btn primary">'+text('確認更新店價與價簽','Confirm shop price and label')+'</button></form>',"marketPrice");
     const form=$('#market-price');const fill=()=>{const c=byId(form.stock.value);form.price.value=round(ref!=null?ref*(1+(Number(c.markup)||0)/100):c.price)};fill();form.stock.onchange=fill;
     form.onsubmit=async e=>{e.preventDefault();const v=Number(form.price.value);if(!Number.isFinite(v)||v<=0||v>99999999)return;try{const currentState=await api('');const currentWatch=currentState.watches.find(x=>x.id===w.id);if(!currentWatch||!currentWatch.spec.stock_ids.includes(form.stock.value)||currentWatch.summary.reference_key!==w.summary.reference_key)throw Error(text('參考價已變更，請重新核對','Reference changed; review again'));const c=byId(form.stock.value);reprice(c,round(v),'庫存成交行情 · 店主確認');c.marketReview={reference_key:w.summary.reference_key,shop_price:c.price};save();closeModal();render();toast(text('已更新店價與價簽','Shop price and label updated'))}catch(e){error(e.message)}};
   }
@@ -285,7 +337,7 @@ const SlabMarket = (() => {
   document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.marketStock){SlabMarket.open(e.target.dataset.marketStock);return}if(e.key==='Enter'&&e.target.dataset.watch){selected=e.target.dataset.watch;render()}});
   setInterval(async()=>{if(polling||document.hidden)return;polling=true;try{syncStock();await checkDay();await refresh()}finally{polling=false}},5000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkDay().then(refresh).catch(()=>{})}});
-  return {view,cell,dashboard,priceCell,moveCell,needsReview,reference(c){return watchFor(c)?.summary||null},change(c){return watchFor(c)?.summary.change??-Infinity},syncStock,open(id){selected=snapshot?.watches.find(w=>w.id===id||w.spec.stock_ids.includes(id))?.id||id||selected;navigate('market');refresh()}};
+  return {view,cell,dashboard,priceCell,moveCell,needsReview,latestPrice(c){return hkdPrice(latestSale(watchFor(c)?.summary))},reference(c){return watchFor(c)?.summary||null},change(c){return watchFor(c)?.summary.change??-Infinity},syncStock,open(id){selected=snapshot?.watches.find(w=>w.id===id||w.spec.stock_ids.includes(id))?.id||id||selected;navigate('market');refresh()}};
 })();
 
 SlabMarket.syncStock();

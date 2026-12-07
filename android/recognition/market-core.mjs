@@ -1,4 +1,5 @@
 import {languages} from './languages.mjs';
+import {photoProjection,photoIssue} from './sold-photo.mjs';
 // Shared-store matching. No prices are seeded here. Only public source records are normalized.
 export const BASE='https://sales-history-api.services.fanaticscollect.com/api/v1/pub/sales';
 const catalog=[
@@ -42,6 +43,7 @@ function saleLanguages(row,spec){
  // The original Base Set first-edition shadowless printing is English.
  if(row.source==='fanatics-history'&&spec.catalog_id?.startsWith('base1-')&&/\b1999\b/i.test(row.title)&&/\bbase set\b/i.test(row.title)&&/\b(?:1st|first)[ -]+edition\b/i.test(row.title)&&/\bshadowless\b/i.test(row.title)&&!/(?:not|non|no)[ -]+shadowless/i.test(row.title))stated.push('English');
  if(/\bSVP[ -]+EN\b/i.test(row.set_name||''))stated.push('English');
+ if(row.source==='ebay-browser' && /\bpikachu\b/i.test(row.title) && /(?:grey|gray) felt hat/i.test(row.title) && /#\s*0*85\b/i.test(row.title) && /black star promo|\b2023\b.*van gogh/i.test(row.title))stated.push('English');
  return [...new Set(stated)];
 }
 export function languageMismatch(row,spec){
@@ -65,7 +67,8 @@ export function match(row,spec){
   if(/\bdark\b|team rocket|topps|classic|celebrat|anniversary|\b(?:199[0-8]|20\d\d)\b|1999[- /]+2000|\b(?:no|not|without)\s+(?:charizard|blastoise|mewtwo|venusaur)\b/.test(t))return '发行版本不匹配';
   if(catalog.filter(c=>new RegExp('\\b'+c[2].toLowerCase()+'\\b').test(t)).length>1)return '标题包含多个卡名';
  }else if(spec.en==='Pikachu'&&/^0*85$/.test(n)&&/grey felt hat/i.test(spec.edition)){
-  if(!/\bpikachu\b/.test(t)||!/(?:grey|gray) felt hat/.test(t)||!/#\s*0*85\b/.test(t)||!/(?:\bsv\s+promo|scarlet\s*&\s*violet\s+promo|black star promo)/.test(t))return '卡名、卡號或版本不匹配';
+  const wrongNumber=[...t.matchAll(/#\s*(\d+)\b/g)].some(m=>Number(m[1])!==85);
+  if(!/\bpikachu\b/.test(t)||!/(?:grey|gray) felt hat|van gogh/.test(t)||!/\b0?85\b/.test(t)||wrongNumber)return '卡名、卡號或版本不匹配';
  }else{
   const words=spec.en.toLowerCase().split(/\s+/).filter(w=>w.length>2);
   if(!words.every(w=>t.includes(w)))return '卡名不匹配';
@@ -78,15 +81,22 @@ export function match(row,spec){
  return null;
 }
 export function classify(row,spec){
+ if(row.source==='ebay-browser'&&row.photo_evidence){
+  const conflict=photoIssue(row,spec);
+  if(conflict)return ['excluded',conflict];
+  const projected=photoProjection(row,spec,row.photo_evidence);
+  if(projected)row=projected;
+ }
  const why=match(row,spec);if(why)return ['excluded',why];
  if(row.grade_conflict||row.foreign_language||row.source_quantity>1)return ['excluded','来源评级、语言或单张数量不符'];
- if(row.best_offer)return ['review','议价金额未公开'];
+ const disclosed=row.evidence_version===3&&row.offer_disclosed===true&&row.sale_format==='offer';
+ if(row.best_offer&&!disclosed)return ['review','议价金额未公开'];
  if(row.source==='fanatics-history'&&(row.payment_status!=='Paid'||!row.completed))return ['review','未确认已付款'];
  if(row.group==='raw-unknown')return ['review','裸卡卡况未确认'];
  if(!saleLanguages(row,spec).length)return ['review','成交語言待確認'];
  if(row.source==='fanatics-history')return ['included','官方公开历史成交，来源标记已付款'];
  const evidence=row.evidence_version>=2&&!row.best_offer&&(row.sale_format==='fixed'||row.sale_format==='auction'&&row.bids>0);
- return evidence?['included','eBay 已结束成交参考；付款未核实']:['review','成交金额或方式待核实'];
+ return (evidence||disclosed||row.evidence_version===3&&row.sale_format==='sold')?['included','eBay 已结束成交参考；付款未核实']:['review','成交金额或方式待核实'];
 }
 export function historyUrl(spec,page=0){
  let q=spec.query.replace(/\s+(PSA|CGC)\s+\d+(?:\.\d+)?(?:\s+(?:pristine|gem mint|legacy perfect|legacy gem mint))?$/i,'').replace(/\b(\d+)\s*\/\s*\d+\b/g,'$1').replace(/\b(English|ENG)\b|[·]/ig,' ').trim();

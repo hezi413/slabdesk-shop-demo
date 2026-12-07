@@ -10,8 +10,47 @@ function context(db=new DatabaseSync(':memory:')){
 const item=(id='venusaur',grade='PSA 9')=>({id,name:'Venusaur',no:'15/102',edition:'Base Set 1st Edition Holo English',kind:'psa',grade,price:100,history:[],loc:'A1'});
 const req=(path,body)=>new Request('https://shop.test/v1/shop'+path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
 const change=(card,baseVersion=0)=>({id:card.id,item:card,baseVersion});
+test('intake-only search reaches the collector, reuses verified sales and leaves inventory untouched',async()=>{
+ const s=new Shop(context(),{}),card={...item(),cardNumber:'15/102'};
+ const lookup=async()=>{const r=await s.fetch(req('/market/intake-prices',{cards:[card]}));assert.equal(r.status,200);return (await r.json()).quotes[0]};
+ assert.deepEqual((await lookup()).sales,[]);
+ const bridge=async()=>(await s.fetch(req('/bridge/pull'))).json();
+ const first=await bridge(),watch=first.requests[0];
+ assert.equal(first.intake_queries.length,1);assert.equal(first.items.length,0);assert.equal(s.inventory().revision,0);
+ const row={title:'1999 English Venusaur Base Set 1st Edition Holo 15/102 PSA 9',item_id:'123456789123',sold_at:'2026-01-01T00:00:00Z',amount:321,currency:'HKD',evidence_version:3,sale_format:'sold'};
+ await s.fetch(req('/bridge',{rows:[{watch,row}],ack:[watch],ebay_progress:{[watch]:'complete'}}));
+ const quoted=await lookup();assert.equal(quoted.lookup,'complete');assert.equal(quoted.sales[0].amount,321);
+ await save(s,[change(card)]);
+ assert.equal((await bridge()).intake_queries.length,0);
+ await save(s,[{id:card.id,baseVersion:s.inventory().versions[card.id],deleted:true}]);
+ assert.equal((await bridge()).intake_queries.length,1);assert.equal((await lookup()).sales[0].amount,321);
+ s.sql.exec('UPDATE intake_queries SET expires=0');
+ assert.equal((await bridge()).intake_queries.length,0);assert.equal(s.all('SELECT active FROM watches WHERE id=?',watch)[0].active,0);
+});
 async function save(shop,changes,id=crypto.randomUUID()){const r=await shop.fetch(req('/inventory/changes',{changes,mutationId:id}));return {status:r.status,data:await r.json()};}
 const sold=(id='WEEKLY1234567',price='100',date='2026-01-01T12:00:00.000 PST')=>({id,title:'1999 Pokemon Base Set 1st Edition Venusaur #15 PSA 9',purchasePrice:price,soldDate:date,auctionType:'WEEKLY',gradingService:'PSA',grade:9,category:'Pokémon (English)',isComplete:true,paymentStatus:'Paid',purchasedQuantity:0});
+test('seller photo supplies missing evidence once and never supplies prices',async()=>{
+ const ctx=context(),pending=[];ctx.waitUntil=p=>pending.push(p);
+ const img='https://i.ebayimg.com/images/g/example/s-l500.webp';
+ const ocr={kind:'psa',grade:'10',name:'Pikachu',cardNumber:'79',language:'English',faceQuote:'Steel Headbutt',printedSetName:'Holon Phantoms',labelPrinting:''};
+ let calls=0;
+ const s=new Shop(ctx,{RECOGNITION_SHOP_TOKEN:'test',RECOGNITION:{fetch:async(url,init)=>{calls++;assert.match(url,/sales\/read-photo$/);assert.equal(init.headers['Content-Type'],'image/webp');return Response.json(ocr)}}});
+ await save(s,[change({...item(),id:'test-card',name:'Pikachu',no:'79/110',edition:'EX Holon Phantoms · Delta Species · Non-Holo · English',grade:'PSA 10'})]);
+ const watch=s.snapshot().watches[0].id;
+ const row={source:'ebay-browser',item_id:'123456789111',sold_at:'2026-01-01T12:00:00Z',amount:213,currency:'HKD',title:'Pikachu Delta Species EX Holon Phantoms Non-Holo 79/110 PSA 10',seller_image:img,sale_format:'auction',bids:2,evidence_version:3};
+ const original=globalThis.fetch;
+ globalThis.fetch=async url=>{assert.equal(url,img.replace('s-l500.webp','s-l1600.jpg'));return new Response('image',{headers:{'Content-Type':'image/webp'}})};
+ try{
+  for(let i=0;i<2;i++){const res=await s.fetch(req('/bridge',{rows:[{watch,row}]}));assert.equal(res.status,200);await Promise.all(pending);}
+  const [saved]=s.rows(watch);assert.equal(saved.status,'included');assert.equal(saved.amount,213);assert.equal(saved.title,row.title);assert.equal(calls,1);
+  const spec=s.snapshot().watches[0].spec;
+  const {classify}=await import('./market-core.mjs');
+  for(const change of [{grade:'9'},{cardNumber:'78'},{language:'Japanese'},{printedSetName:'Power Keepers'},{labelPrinting:'Reverse Holo'},{faceQuote:''}]){
+   assert.notEqual(classify({...saved,photo_evidence:{...ocr,...change}},spec)[0],'included');
+  }
+  assert.notEqual(classify({...saved,best_offer:true},spec)[0],'included');
+ }finally{globalThis.fetch=original}
+});
 test('same shop data is shared, per-card conflicts cannot overwrite inventory, requests are idempotent',async()=>{
  const s=new Shop(context(),{});const mutation=crypto.randomUUID(),a=await save(s,[change(item('a'))],mutation);assert.equal(a.status,200);
  assert.deepEqual(await save(s,[change(item('a'))],mutation),a);
@@ -153,6 +192,8 @@ test('saving a valid identity clears the old status before the next scheduled qu
  const res=await s.fetch(req('/market/identity',{id:w.id,english_name:w.spec.en,number:w.spec.number,edition:w.spec.edition}));
  assert.equal(res.status,200);const after=s.snapshot().watches[0];
  assert.equal(after.history.status,'pending');assert.equal(after.spec.identity_error,undefined);assert.notEqual(after.message,'legacy error');
+ const pull=await (await s.fetch(req('/bridge/pull'))).json();
+ assert.deepEqual(pull.identity_overrides,[{id:w.id,english_name:w.spec.en,number:w.spec.number,edition:w.spec.edition,group:w.spec.group,label:''}]);
 });
 
 test('catalogue print evidence admits matching paid Shadowless sales and rejects contradictory language',async()=>{
@@ -162,4 +203,92 @@ test('catalogue print evidence admits matching paid Shadowless sales and rejects
  assert.equal(normalize({...row,title:row.title.replace('Shadowless ','')},spec).status,'review');
  assert.equal(normalize({...row,category:'Japanese'},spec).status,'excluded');
  assert.equal(normalize({...row,paymentStatus:'Unpaid'},spec).status,'review');
+});
+
+test('eBay JPY sale and disclosed offers use matched print and grade; historical HKD rate is cached',async()=>{
+ const shop=new Shop(context(),{});
+ const card={...item('card1','PSA 10'),name:'Pikachu',no:'085',edition:'SV Black Star Promos Grey Felt Hat English'};
+ await save(shop,[change(card)]);
+ const spec=await identity(card),sold_at='2026-01-01T00:00:00Z';
+ const row={item_id:'123456789100',title:'Pokemon SV Black Star Promos Pikachu Van Gogh Grey Felt Hat 2023 #085 PSA 10',currency:'JPY',amount:325458,sold_at,bids:21,sale_format:'auction',evidence_version:3,source:'ebay-browser'};
+ assert.equal(shop.ebay(row,spec).status,'included');
+ for(const title of ['Pikachu with Grey Felt Hat 2023 SVP Promo #085 English Full Art PSA 10','PSA 10 Pikachu with Grey Felt Hat 085 Pokemon Van Gogh - English']){
+  assert.equal(shop.ebay({...row,title},spec).status,'included');
+ }
+ assert.equal(shop.ebay({...row,title:row.title+' #086'},spec).status,'excluded');
+ assert.equal(shop.ebay({...row,best_offer:true},spec).status,'review');
+ assert.equal(shop.ebay({...row,best_offer:true,sale_format:'offer',offer_disclosed:true},spec).status,'included');
+ assert.equal(shop.ebay({...row,title:row.title.replace('PSA 10','PSA 9')},spec).status,'excluded');
+ await shop.fetch(req('/bridge',{rows:[{watch:spec.id,row}]}));
+ const counter=(await (await shop.fetch(req('/market/counter-prices'))).json()).groups[0];
+ assert.equal(counter.stock[0].id,'card1');
+ assert.deepEqual(counter.sales,[{item_id:row.item_id,date:'2026-01-01',amount:325458,currency:'JPY'}]);
+ assert.equal(counter.previous,null);
+ const snap=await (await shop.fetch(req('/market/hkd'))).json();
+ assert.equal(snap.watches[0].summary.latest.amount,325458);
+ assert.equal((await (await shop.fetch(req('/market'))).json()).watches[0].summary.latest,null);
+ const original=globalThis.fetch;let calls=0;
+ try{
+  globalThis.fetch=async()=>{calls++;return Response.json([{base:'JPY',quote:'HKD',date:'2025-12-31',rate:0.05}])};
+  for(let i=0;i<2;i++)assert.deepEqual(await shop.fxRate('JPY','2026-01-01'),{base:'JPY',quote:'HKD',date:'2025-12-31',rate:0.05});
+  assert.equal(calls,1);
+ }finally{globalThis.fetch=original}
+});
+
+
+test('a matched eBay rise reprices each stock item and electronic label once, using dated FX',async()=>{
+ const shop=new Shop(context(),{});
+ const card={...item('scan-a','PSA 10'),source:'scan',name:'Pikachu',no:'085',edition:'SV Black Star Promos Grey Felt Hat English',price:100,shown:100,markup:10,mode:'电子',status:'已同步'};
+ const paper={...card,id:'scan-b',mode:'纸',markup:-10};
+ const higher={...card,id:'scan-c',price:500,shown:500};
+ const spec=await identity(card);
+ await save(shop,[change(card),change(paper),change(higher)]);
+ const row={item_id:'123456789100',title:'Pokemon SV Black Star Promos Pikachu Van Gogh Grey Felt Hat 2023 #085 PSA 10',currency:'JPY',amount:2000,sold_at:'2026-01-01T00:00:00Z',bids:21,sale_format:'auction',evidence_version:3,source:'ebay-browser'};
+ async function ingest(...rows){
+  const r=await shop.fetch(req('/bridge',{rows:rows.map(row=>({watch:spec.id,row}))}));
+  assert.equal(r.status,200);
+ }
+ const read=id=>shop.inventory().items.find(i=>i.id===id);
+ await ingest(row);assert.equal(read(card.id).price,100);
+ const fresh={...row,item_id:'123456789101',sold_at:'2026-01-02T00:00:00Z',amount:3000};
+ const original=shop.fxRate.bind(shop);
+ shop.fxRate=async()=>{throw Error('FX temporarily unavailable')};
+ await ingest(fresh);assert.equal(read(card.id).price,100);
+ shop.fxRate=original;
+ for(const [day,rate] of [['2026-01-01',0.05],['2026-01-02',0.06]])
+  shop.set('fx:JPY:'+day,{base:'JPY',quote:'HKD',date:day,rate});
+ shop.sql.exec('UPDATE auto_price_queue SET due=0');
+ await ingest();
+ const updated=read(card.id);
+ assert.deepEqual([updated.price,updated.shown,updated.status],[198,198,'已同步']);
+ assert.deepEqual([read(paper.id).price,read(paper.id).shown,read(paper.id).status],[162,100,'待换签']);
+ assert.equal(read(higher.id).price,500);
+ const rev=shop.inventory().versions[card.id];
+ assert.equal((await save(shop,[change({...card,price:110},1)])).status,409);
+ await save(shop,[change({...updated,price:125,shown:125},rev)]);
+ const manualRevision=shop.inventory().revision;
+ await ingest(fresh);
+ assert.equal(shop.inventory().revision,manualRevision);
+ assert.equal(read(card.id).shown,125);
+ const down={...fresh,item_id:'123456789102',sold_at:'2026-01-03T00:00:00Z',currency:'HKD',amount:140};
+ await ingest(down);assert.equal(read(card.id).price,125);
+ const ineligible={...down,item_id:'123456789103',sold_at:'2026-01-04T00:00:00Z',amount:1000,title:row.title.replace('PSA 10','PSA 9')};
+ await ingest(ineligible);assert.equal(read(card.id).price,125);
+ const rise={...down,item_id:'123456789104',sold_at:'2026-01-05T00:00:00Z',amount:200};
+ await ingest(rise);assert.equal(read(card.id).shown,220);
+});
+
+test('counter publishes the eBay lookup lifecycle independently of Fanatics or sale availability',async()=>{
+ const shop=new Shop(context(),{}),c=item('scan1');await save(shop,[change(c)]);
+ const id=(await identity(c)).id;
+ const state=()=>shop.counterPrices().groups[0].lookup;
+ const report=(status,ack=[])=>shop.fetch(req('/bridge',{rows:[],ack,ebay_progress:{[id]:status}}));
+ assert.equal(state(),'waiting');
+ await report('complete');assert.equal(state(),'queued'); // a newer request awaits the collector
+ await report('queued',[id]);assert.equal(state(),'queued');
+ await report('running');assert.equal(state(),'running');
+ await report('complete');assert.equal(state(),'complete');assert.deepEqual(shop.counterPrices().groups[0].sales,[]);
+ await report('failed');assert.equal(state(),'failed');
+ await report('paused');assert.equal(state(),'paused');
+ await report('queued');shop.set('bridge_seen',Date.now()-121000);assert.equal(state(),'waiting');
 });

@@ -1,0 +1,21 @@
+name = "slabpilot-store"
+main = "personal-worker.mjs"
+account_id = "013eba78761c8cf13fd4b008ead5746f"
+compatibility_date = "2025-01-01"
+
+[assets]
+directory = "../build/personal-assets"
+binding = "ASSETS"
+run_worker_first = true
+
+[[durable_objects.bindings]]
+name = "SHOP"
+class_name = "Shop"
+
+[[migrations]]
+tag = "shop-v1"
+new_sqlite_classes = ["Shop"]
+
+[[services]]
+binding = "RECOGNITION"
+service = "slabpilot-recognition"
