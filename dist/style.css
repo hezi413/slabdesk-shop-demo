@@ -102,3 +102,5 @@ html[lang=en] .feature h2 {font-size:clamp(27px,3vw,46px);letter-spacing:-.055em
 .scan-warm i:after{content:"";position:absolute;left:6px;right:6px;top:10px;border-top:2px solid #c1d8c3;animation:scan-light 1.8s ease-in-out infinite alternate}
 @keyframes scan-light{to{transform:translateY(52px)}}
 @media(prefers-reduced-motion:reduce){.scan-warm i:after{animation:none}}
+
+.intake-card{padding:0;text-align:left}.sale-option{display:flex;width:100%;align-items:center;justify-content:space-between;gap:1rem;padding:.85rem .6rem;background:transparent;color:inherit;border:0;border-top:1px solid var(--line);text-align:left;cursor:pointer}.sale-option small{display:block}.sale-option span:last-child{text-align:right}.sale-option[aria-pressed=true]{background:#e6efe6}.stock-loss{color:#ac3531}.stock-gain{color:#186145}

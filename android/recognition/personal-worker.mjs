@@ -6,7 +6,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname !== '/v1/cards/recognize') return store.fetch(request, env);
     const origin = request.headers.get('Origin');
-    if (origin && !['https://slabpilot.invalid', url.origin].includes(origin)) return new Response(null, {status:403});
+    if (origin && !['https://slabpilot.invalid','https://slabdesk-shop-demo.docileplume8.chatgpt.site', url.origin].includes(origin)) return new Response(null, {status:403});
     const headers = {'Access-Control-Allow-Origin': origin || url.origin, 'Access-Control-Allow-Headers':'Authorization, Content-Type', 'Access-Control-Allow-Methods':'POST, OPTIONS', 'Cache-Control':'no-store', Vary:'Origin'};
     if (request.method === 'OPTIONS') return new Response(null, {status:204, headers});
     if (request.method !== 'POST') return new Response(null, {status:405, headers});

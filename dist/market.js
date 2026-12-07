@@ -50,7 +50,7 @@ const SlabMarket = (() => {
       const oldRateCount=fxRates.size;
       await Promise.all(next.watches.flatMap(w=>[loadRate(latestSale(w.summary)),loadRate(w.summary.previous!=null?{currency:w.summary.currency,sold_at:w.summary.previous_date}:null)]));
       if(!languageTools&&next.watches.some(w=>w.spec?.identity_error||legacyFields.test(w.message)||legacyFields.test(w.history?.message)))languageTools=await loadCardLanguages();const changed=JSON.stringify({...next,server_time:0})!==JSON.stringify(snapshot?{...snapshot,server_time:0}:null);snapshot=next;errorMessage="";if((changed||fxRates.size!==oldRateCount)&&['market','home','stock'].includes(page))render();return next}
-    catch(e){errorMessage=e.message;if(page==="market"||page==="home")render();if(reportFailure===true)throw e}
+    catch(e){errorMessage=e.message;if(page==="market"||(page==="home"&&typeof CounterPrices==="undefined"))render();if(reportFailure===true)throw e}
   }
   function watchFor(c){return snapshot?.watches.find(w=>w.spec.stock_ids.includes(c.id))}
   function cell(c){
@@ -335,7 +335,7 @@ const SlabMarket = (() => {
   }
   document.addEventListener('click',e=>{const b=e.target.closest('[data-market],[data-watch],[data-market-stock]');if(!b)return;if(b.dataset.marketStock){SlabMarket.open(b.dataset.marketStock);return}if(b.dataset.identityWatch)selected=b.dataset.identityWatch;if(b.dataset.watch){selected=b.dataset.watch;render()}else run(b.dataset.market)});
   document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.marketStock){SlabMarket.open(e.target.dataset.marketStock);return}if(e.key==='Enter'&&e.target.dataset.watch){selected=e.target.dataset.watch;render()}});
-  setInterval(async()=>{if(polling||document.hidden)return;polling=true;try{syncStock();await checkDay();await refresh()}finally{polling=false}},5000);
+  setInterval(async()=>{if(polling||document.hidden||(typeof CounterPrices!=="undefined"&&ShopSync.configured()&&page!=="market"))return;polling=true;try{syncStock();await checkDay();await refresh()}finally{polling=false}},5000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkDay().then(refresh).catch(()=>{})}});
   return {view,cell,dashboard,priceCell,moveCell,needsReview,latestPrice(c){return hkdPrice(latestSale(watchFor(c)?.summary))},reference(c){return watchFor(c)?.summary||null},change(c){return watchFor(c)?.summary.change??-Infinity},syncStock,open(id){selected=snapshot?.watches.find(w=>w.id===id||w.spec.stock_ids.includes(id))?.id||id||selected;navigate('market');refresh()}};
 })();

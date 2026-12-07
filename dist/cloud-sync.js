@@ -1,7 +1,8 @@
 "use strict";
 // Per-card optimistic updates: never upload an entire replacement inventory.
 const ShopSync=(()=>{
- const DEFAULT='https://slabpilot-sync.shawn-0318.workers.dev';
+ const personal='https://slabpilot-store.slabpilot-hk-hezi413.workers.dev';
+ const DEFAULT=[personal,'https://slabdesk-shop-demo.docileplume8.chatgpt.site'].includes(location.origin)?personal:'https://slabpilot-sync.shawn-0318.workers.dev';
  const storageKey='slabpilot-cloud-sync-v1';
  let base={versions:{},fingerprints:{}},busy=false,timer,notice='',conflict=null,lastConfig='',connected=false,localLinked=false;
  const h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -41,7 +42,7 @@ const ShopSync=(()=>{
    if(!Object.keys(base.fingerprints).length&&!Object.keys(base.versions).length){
     // On first connection retain a local backup, and merge only IDs absent from cloud.
     localStorage.setItem('slabpilot-before-cloud-backup',JSON.stringify(state));
-    const additions=state.items.filter(i=>!Object.hasOwn(remote.versions,i.id));
+    const additions=state.items.filter(i=>!Object.hasOwn(remote.versions,i.id)&&(cfg.host!==personal||location.hostname==="slabpilot.invalid"||["scan","psa"].includes(i.source)));
     base={versions:remote.versions,fingerprints:Object.fromEntries(remote.items.map(i=>[i.id,signature(i)]))};
     write([...remote.items,...additions]);
    }else{
@@ -72,7 +73,7 @@ const ShopSync=(()=>{
  }
  function changed(){clearTimeout(timer);timer=setTimeout(tick,300);}
  function banner(){return '<section class="cloud-status" data-literal><span>'+h(notice||'连接共享库存及行情…')+'</span> <button class="textbtn" data-cloud="settings">连接设置</button>'+(conflict?' <button class="textbtn" data-cloud="resolve">处理冲突</button>':'')+'</section>';}
- async function settings(){let c=config();if(localLinked){try{const r=await fetch('/api/market/cloud-pairing');c=await r.json()}catch{}}modal('共享库存与行情连接','<form id="cloud-settings" data-literal><p>使用与手机识别服务相同的店舖連線碼。连接后合并库存，所有设备共享店价、库存及行情；本机原库存会保留备份。</p><label>HTTPS 服务地址<input required class="field" name="host" type="url" value="'+h(c.host)+'"></label><label>店舖連線碼<input required class="field" name="token" type="password" autocomplete="off" value="'+h(c.token)+'"></label><button class="btn primary">连接并同步</button></form>','cloudSettings');
+ async function settings(){let c=config();if(localLinked){try{const r=await fetch('/api/market/cloud-pairing');c=await r.json()}catch{}}modal(dual('Shop connection','店舖連線'),'<form id="cloud-settings" data-literal><p>'+dual('Enter the same shop code you use on Android to sync inventory and look up sales.','輸入 Android 使用的店舖連線碼，即可同步庫存及查詢成交。')+'</p><label>'+dual('HTTPS service URL','HTTPS 服務網址')+'<input required class="field" name="host" type="url" value="'+h(c.host)+'"></label><label>'+dual('Shop access code','店舖連線碼')+'<input required class="field" name="token" type="password" autocomplete="off" value="'+h(c.token)+'"></label><button class="btn primary">'+dual('Connect and sync','連線並同步')+'</button></form>','cloudSettings');
   document.querySelector('#cloud-settings').onsubmit=e=>{e.preventDefault();const f=e.target;try{const url=new URL(f.host.value);if(url.protocol!=='https:'||url.username||url.password||!f.token.value.trim())throw Error('请填写 HTTPS 服务地址与连接码');sessionStorage.setItem('slabpilot-cloud-link',JSON.stringify({host:url.origin,token:f.token.value.trim()}));if(location.hostname==='slabpilot.invalid')localStorage.setItem('slabpilot-cloud-link',JSON.stringify({host:url.origin,token:f.token.value.trim()}));closeModal();changed();}catch(err){error(err.message)}};
  }
  function resolve(){
@@ -84,5 +85,5 @@ const ShopSync=(()=>{
  document.addEventListener('click',e=>{const b=e.target.closest('[data-cloud]');if(b){e.stopPropagation();b.dataset.cloud==='resolve'?resolve():settings();}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)changed();});
  setInterval(()=>{if(!document.hidden)tick();},15000);setTimeout(tick,500);
- return {changed,banner,settings,priceCacheKey,api:call,configured:()=>localLinked||!!config().token,connected:()=>connected,tick};
+ return {connection:config,changed,banner,settings,priceCacheKey,api:call,configured:()=>localLinked||!!config().token,connected:()=>connected,tick};
 })();

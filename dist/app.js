@@ -76,7 +76,7 @@ function repairAcceptedBlastoisePrice(card,events){
   card.price=round(baseline[5]*1.1);
   if(card.mode==="纸" && card.shown!==card.price)card.status="待换签";
 }
-function fresh(){return {v:1,priceRevision:2,items:[0,1,2,3].map(item),events:[{t:Date.now(),msg:"演示库存已载入，水箭龟有一条跌价提醒。"}]}}
+function fresh(){if(location.hostname==="slabpilot-store.slabpilot-hk-hezi413.workers.dev")return {v:1,priceRevision:2,items:[],events:[]};return {v:1,priceRevision:2,items:[0,1,2,3].map(item),events:[{t:Date.now(),msg:"演示库存已载入，水箭龟有一条跌价提醒。"}]}}
 function read(){try{const x=JSON.parse(localStorage.getItem(key));if(x?.v===1&&Array.isArray(x.items)){
     for(const card of x.items){
       if(card.id==="pikachu"){
@@ -93,9 +93,10 @@ function read(){try{const x=JSON.parse(localStorage.getItem(key));if(x?.v===1&&A
 let state=read(),role="老板",page=location.hash==="#market"?"market":location.hash==="#labels"?"tag":location.hash==="#intake"?"intake":"home",sort="all",query="",dialog=null,detailId=null,toastTimer;
 const byId=id=>state.items.find(x=>x.id===id);
 function liveSalePrice(c){
+ if(mobileMarketCard(c))return marketFigure(c,"latest");
  return typeof SlabMarket==='undefined'?'—':SlabMarket.latestPrice(c);
 }
-function mobileMarketCard(c){return typeof CounterPrices!=="undefined"&&realCard(c)}
+function mobileMarketCard(c){return typeof CounterPrices!=="undefined"&&realCard(c)&&(typeof SlabMarket==="undefined"||ShopSync.configured())}
 function pendingReview(c){return !!c&&(mobileMarketCard(c)?CounterPrices.needsReview(c):c.pending)}
 function acknowledgeReview(c){if(mobileMarketCard(c))CounterPrices.acknowledge(c)}
 function latest(c){if(mobileMarketCard(c))return CounterPrices.latest(c);return c.history.at(-1)?.amount??null}
@@ -133,12 +134,12 @@ function focus(){
  const options=state.items.map(x=>'<button type="button" data-feature="'+x.id+'" class="specimen '+(x.id===c.id?'selected':'')+'" aria-label="'+esc(x.name)+'" aria-pressed="'+(x.id===c.id)+'">'+thumbnail(x)+'<span>'+esc(x.name)+'</span></button>').join("");
  const action=role==="老板"?"打开审价卡片":"查看审价队列";
  const hero='<article class="exhibit feature" '+palette(c)+'><div class="watermark" aria-hidden="true">'+esc(c.no)+'</div><div class="illustration"><i class="ringball" aria-hidden="true"></i>'+slab(c)+'</div><div class="hero-copy"><div class="type-label"><span class="ball"></span>'+esc(series(c))+'</div><h2>'+esc(c.name)+'</h2><div class="species-en">'+(language==="zh-HK"?s.en:"")+'</div><div class="hero-id">'+badge(c)+'<span>'+esc(cardNumber(c))+'</span></div><div class="hero-prices"><div><small>最近成交</small><strong>'+liveSalePrice(c)+'</strong></div><div><small>门店售价</small><strong>'+money(c.price)+'</strong></div></div>'+(realCard(c)?"":button("模拟成交","simulate:"+c.id,"primary","pulse"))+'</div><div class="roster">'+options+'</div></article>';
- const preview=next?'<div class="pending-identity"><div class="pending-thumb">'+thumbnail(next)+'</div><div><div class="pending-name">'+esc(next.name)+' '+badge(next)+'</div><span class="sub">英版 · '+series(next)+' · '+cardNumber(next)+'</span><div class="drop">'+pct(delta(next))+' <span>成交跌幅</span></div></div></div><div class="comparison"><div><small>当前售价</small><strong>'+money(next.price)+'</strong></div><span class="compare-rule"></span><div><small>建议售价</small><strong>'+money(suggested(next))+'</strong></div></div>':'<div class="cleared">'+ico("check")+'<b>待审卡片已处理完</b></div>';
+ const preview=next?'<div class="pending-identity"><div class="pending-thumb">'+thumbnail(next)+'</div><div><div class="pending-name">'+esc(next.name)+' '+badge(next)+'</div><span class="sub">'+(realCard(next)?"":"英版 · ")+esc(series(next))+' · '+cardNumber(next)+'</span><div class="drop">'+pct(delta(next))+' <span>成交跌幅</span></div></div></div><div class="comparison"><div><small>当前售价</small><strong>'+money(next.price)+'</strong></div><span class="compare-rule"></span><div><small>建议售价</small><strong>'+money(suggested(next))+'</strong></div></div>':'<div class="cleared">'+ico("check")+'<b>待审卡片已处理完</b></div>';
  return '<div class="focus">'+hero+'<section class="queuebox"><div class="cardtitle"><h2>待审跌价</h2><span class="queue-count">'+queue().length+' 张</span></div>'+preview+button(next?action:"查看审价队列","reviews","review-open","cards")+'</section></div>'
 }
 function rail(){
  $("#side").innerHTML='<div class="brand"><span class="brand-ball" aria-hidden="true"></span>Slab<span>Pilot</span></div><nav>'+Object.entries(names).map(([id,name])=>'<button class="nav '+(page===id?"active":"")+'" data-nav="'+id+'">'+ico(id==="intake"?"scan":id==="review"?"cards":id)+name+(id==="review"&&page==="review"&&queue().length?'<span class="count">'+queue().length+'</span>':"")+'</button>').join("")+'</nav><div class="store-id">'+ico("store")+' 一号卡店</div>';
- $("#bar").innerHTML='<div class="toptools"><span class="chip"><i></i>模拟行情</span><label class="role"><select id="role" aria-label="切换门店身份"><option value="老板" '+(role==="老板"?"selected":"")+'>老板</option><option value="店员" '+(role==="店员"?"selected":"")+'>店员</option></select></label>'+languageControl()+'</div>';
+ $("#bar").innerHTML='<div class="toptools"><button class="textbtn" data-cloud="settings">'+dual("Shop connection","店舖連線")+'</button><label class="role"><select id="role" aria-label="切换门店身份"><option value="老板" '+(role==="老板"?"selected":"")+'>老板</option><option value="店员" '+(role==="店员"?"selected":"")+'>店员</option></select></label>'+languageControl()+'</div>';
 }
 function heading(title,caption,buttons){return '<div class="heading"><div><h1>'+title+'</h1></div><div class="actions">'+buttons+'</div></div>'}
 function metrics(){
@@ -148,7 +149,8 @@ function metrics(){
 function reviewCard(c){return '<div class="review" id="swipe" data-id="'+c.id+'" '+palette(c)+' aria-label="可向左、右或上方滑动的审价卡片"><span class="swipehint"></span><div class="review-art"><i class="ringball"></i>'+slab(c)+'</div><div class="review-body"><div class="review-name"><h3>'+esc(c.name)+'</h3>'+badge(c)+'</div><div class="meta">'+(realCard(c)?"":"英版 · ")+esc(series(c))+' · '+esc(cardNumber(c))+'　/　柜位 '+esc(c.loc)+'</div><div class="prices"><div><small class="sub">当前售价</small><b>'+money(c.price)+'</b></div><div><small class="sub">建议售价</small><b>'+money(suggested(c))+'</b></div></div><p class="sub">最近成交 '+money(latest(c))+'（'+pct(delta(c))+'），定价调整 '+pct(c.markup)+'。</p></div></div>'}
 document.addEventListener("click",e=>{const pick=e.target.closest("[data-feature]");if(pick){featured=pick.dataset.feature;render()}});
 
-function tableRows(){let items=state.items.filter(c=>[c.name,SlabLocale.translate(c.name,"en"),SlabLocale.translate(c.name,"zh-HK"),c.cert,c.no,c.loc,c.grade,series(c),c.id==="pikachu"?"Van Gogh 梵高 SVP 085":""].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));if(sort!=="all")items.sort((a,b)=>sort==="up"?(SlabMarket.change(b)-SlabMarket.change(a)):(SlabMarket.change(a)-SlabMarket.change(b)));return items.length?items.map(c=>'<tr tabindex="0" data-card="'+c.id+'"><td><div class="row">'+thumbnail(c)+'<div><b>'+esc(c.name)+'</b><div class="meta">'+esc(series(c))+' · '+esc(cardNumber(c))+'</div></div></div></td><td>'+badge(c)+'</td><td>'+esc(c.loc)+'</td><td class="money">'+liveSalePrice(c)+'</td><td>'+(typeof SlabMarket==='undefined'?'—':SlabMarket.moveCell(c))+'</td><td class="money">'+money(c.price)+'</td><td>'+(c.pending?'<span class="pill warn">待审价</span>':status(c))+'</td><td><button class="textbtn" data-act="detail:'+c.id+'">详情</button></td></tr>').join(""):'<tr><td colspan="8" class="empty">暂无匹配的评级卡</td></tr>'}
+function sortChange(c){const value=mobileMarketCard(c)?delta(c):SlabMarket.change(c);return Number.isFinite(value)?value:-Infinity}
+function tableRows(){let items=state.items.filter(c=>[c.name,SlabLocale.translate(c.name,"en"),SlabLocale.translate(c.name,"zh-HK"),c.cert,c.no,c.loc,c.grade,series(c),c.id==="pikachu"?"Van Gogh 梵高 SVP 085":""].some(value=>value.toLowerCase().includes(query.trim().toLowerCase())));if(sort!=="all")items.sort((a,b)=>sort==="up"?(sortChange(b)-sortChange(a)):(sortChange(a)-sortChange(b)));return items.length?items.map(c=>'<tr tabindex="0" data-card="'+c.id+'"><td><div class="row">'+thumbnail(c)+'<div><b>'+esc(c.name)+'</b><div class="meta">'+esc(series(c))+' · '+esc(cardNumber(c))+'</div></div></div></td><td>'+badge(c)+'</td><td>'+esc(c.loc)+'</td><td class="money">'+liveSalePrice(c)+'</td><td>'+(mobileMarketCard(c)?marketFigure(c,"change"):typeof SlabMarket==='undefined'?'—':SlabMarket.moveCell(c))+'</td><td class="money">'+money(c.price)+'</td><td>'+(pendingReview(c)?'<span class="pill warn">待审价</span>':status(c))+'</td><td><button class="textbtn" data-act="detail:'+c.id+'">详情</button></td></tr>').join(""):'<tr><td colspan="8" class="empty">暂无匹配的评级卡</td></tr>'}
 function inventory(){return '<section class="panel"><div class="panelhead"><div class="cardtitle"><h2>评级卡库存</h2><span class="meta">'+state.items.length+' 张在柜</span></div><div class="toolbar"><div class="seg">'+[["all","全部库存"],["up","涨幅优先"],["down","跌幅优先"]].map(([v,k])=>'<button class="sort '+(sort===v?"on":"")+'" data-sort="'+v+'">'+k+'</button>').join("")+'</div><label class="search">'+ico("search")+'<input id="query" value="'+esc(query)+'" placeholder="搜索卡名或证书号" aria-label="搜索库存"></label></div></div><div class="tablewrap"><table class="table"><thead><tr>'+["评级卡","评级","柜位","最近成交","涨跌幅","门店售价","状态",""].map(s=>'<th>'+s+'</th>').join("")+'</tr></thead><tbody id="rows">'+tableRows()+'</tbody></table></div></section>'}
 function reviews(){const c=queue()[0];return heading("滑动审价","PRICE REVIEW",button("模拟成交","simulate:pikachu","","play"))+(c&&role==="老板"?'<section style="max-width:540px;margin:0 auto"><div class="cardtitle subhead"><b>待审队列</b><span class="pill warn">'+queue().length+' 张</span></div>'+reviewCard(c)+'<div class="actions" style="justify-content:center;margin-top:15px">'+button("左滑 · 保留","keep:"+c.id)+button("上滑 · 修改","edit:"+c.id)+button("右滑 · 同意","accept:"+c.id,"primary")+'</div></section>':'<section class="panel empty">'+(role==="老板"?"待审队列已清空。模拟一笔下跌成交，即可继续演示。":"当前为店员视图。切换至老板身份即可审价。")+'</section>')}
 function devices(){return heading("柜台价签","COUNTER DISPLAY",button("独立显示窗口","window","","monitor"))+'<p class="smallnote">本页模拟柜面显示。改价后电子价签立即同步，纸签由店员确认。</p><div class="grid">'+state.items.map(c=>'<section class="device"><div class="cardtitle"><b>'+esc(c.loc)+'</b>'+status(c)+'</div><div class="eink"><div class="meta">SLABPILOT　|　'+esc(identityText(c))+'</div><b>'+esc(c.name)+' · '+esc(cardNumber(c))+'</b><div class="num">'+money(c.shown)+'</div><div class="meta">'+(realCard(c)?"":"英版 · ")+esc(series(c))+(c.cert?' · '+esc(c.cert):'')+'</div></div><div class="sub">系统售价 '+money(c.price)+' · '+c.mode+'价签</div><div class="actions safebtn">'+(c.status==="待换签"?button("确认已换签","ack:"+c.id,"primary"):"")+button("切换为"+(c.mode==="纸"?"电子":"纸")+"签","mode:"+c.id)+'</div></section>').join("")+'</div>'}
@@ -168,31 +170,16 @@ function intakeCards(){
     const stored=JSON.parse(localStorage.getItem(intakeStorage));
     if(Array.isArray(stored)) codes=stored;
   } catch {}
-  return codes.map(row=>{
-    if(row?.source==="scan")return readScannedEntry(row);
-    if(typeof row==="string"){
-      const card=intakeCatalog.find(entry=>entry.cert===row);
-      return card?.no?{...card,edition:series(card)+" · "+cardNumber(card)}:card;
-    }
-    if(row?.source==="psa" && /^\d{1,15}$/.test(row.cert) && typeof row.name==="string" && typeof row.grade==="string")
-      return {cert:row.cert,name:row.name,grade:row.grade,edition:String(row.edition||""),reference:null,source:"psa"};
-  }).filter(Boolean);
+  return codes.map(readIntakeEntry).filter(Boolean);
 }
 function saveIntake(cards,requireStorage=false){
-  const entries=cards.map(card=>realCard(card)?card:card.cert);
+  const entries=cards.map(card=>realCard(card)?card:card.sale?{cert:card.cert,sale:card.sale}:card.cert);
   try {localStorage.setItem(intakeStorage,JSON.stringify(entries))} catch(e){if(requireStorage)throw e}
   intakeFallback=entries;
 }
 function intakePanel(){
   const cards=intakeCards();
-  const priced=cards.filter(card=>card.reference!==null);
-  const total=priced.reduce((sum,card)=>sum+card.reference,0);
-  const rows=cards.map(card=>{
-    const id=esc(entryKey(card)), scanned=realCard(card);
-    const identity=card.source==="scan"?identityText(card):card.grade;
-    const meta=[card.cert,card.cardNumber,card.edition].filter(Boolean).map(esc).join(" · ");
-    return '<li class="batch-row" id="batch-'+id+'"><div class="row">'+(scanned?"":thumbnail(card))+'<div><strong>'+esc(card.name)+'</strong> <span class="taggrade">'+esc(identity)+'</span><div class="meta">'+meta+'</div></div></div><span class="batch-price">'+(card.reference===null?dual("Pricing pending","待接入行情"):money(card.reference))+'</span><button class="textbtn" data-act="batchRemove:'+id+'" aria-label="'+dual("Remove ","移除 ")+id+'">'+dual("Remove","移除")+'</button></li>';
-  }).join("");
+  if(cards.some(realCard))setTimeout(refreshIntakeQuotes,0);
   const next=intakeCatalog.find(card=>!cards.some(row=>entryKey(row)===card.cert));
   return heading(dual("Card intake","店舖收卡"),"",button(dual("Service settings","辨識服務設定"),"scanSetup"))+
     '<div class="batch-layout"><section class="batch-scan panel"><span class="batch-symbol">'+ico("scan")+'</span><h2>'+dual("Scan a card","掃描卡牌")+'</h2><p class="sub">'+dual("Raw, PSA or CGC. Check the details before adding the card.","支援裸卡、PSA 及 CGC。核對卡牌資料後即可加入清單。")+'</p>'+
@@ -202,9 +189,20 @@ function intakePanel(){
     '<label for="batch-code">扫码枪 / 手动输入 PSA 证书号</label><form id="batch-form"><input id="batch-code" class="field" placeholder="DEMO-101" autocomplete="off" maxlength="80"><button class="btn">查询并加入</button></form>'+
     '<small class="meta">DEMO-101 至 DEMO-104 为模拟卡档。市场参考价使用演示行情。</small><div id="batch-notice" role="status" class="batch-note">'+esc(intakeNotice)+'</div><div id="batch-verify">'+(lastOfficialCert?officialLink(lastOfficialCert):'')+'</div></section>'+
     '<section class="panel batch-sheet"><div class="panelhead cardtitle"><h2>本次收卡清单</h2>'+(cards.length?'<button class="textbtn" data-act="batchReset">新建清单</button>':'')+'</div>'+
-    (rows?'<div class="batch-cols"><span>评级卡 / 证书编号</span><span>市场参考价</span><span></span></div><ul class="batch-rows">'+rows+'</ul>':'<div class="empty">'+dual("Scan the first card to start your list.","掃描第一張卡以建立清單。")+'</div>')+
+    '<div id="intake-prices">'+intakeListRows(cards)+'</div></section></div>';
+}
+function intakeListRows(cards){
+  const priced=cards.filter(card=>card.reference!==null);
+  const total=priced.reduce((sum,card)=>sum+card.reference,0);
+  const rows=cards.map(card=>{
+    const id=esc(entryKey(card)), scanned=realCard(card);
+    const identity=card.source==="scan"?identityText(card):card.grade;
+    const meta=[card.cert,card.cardNumber,card.edition].filter(Boolean).map(esc).join(" · ");
+    return '<li class="batch-row" id="batch-'+id+'"><div class="row">'+(scanned?"":thumbnail(card))+'<div><button class="textbtn intake-card" data-intake="'+id+'"><strong>'+esc(card.name)+'</strong></button> <span class="taggrade">'+esc(identity)+'</span><div class="meta">'+meta+'</div></div></div><span class="batch-price">'+(card.reference===null?intakeStatus(card):money(card.reference))+'</span><button class="textbtn" data-act="batchRemove:'+id+'" aria-label="'+dual("Remove ","移除 ")+id+'">'+dual("Remove","移除")+'</button></li>';
+  }).join("");
+  return (rows?'<div class="batch-cols"><span>评级卡 / 证书编号</span><span>市场参考价</span><span></span></div><ul class="batch-rows">'+rows+'</ul>':'<div class="empty">'+dual("Scan the first card to start your list.","掃描第一張卡以建立清單。")+'</div>')+
     '<footer class="batch-total"><div><span>总张数</span><b id="batch-count">'+cards.length+' 张</b></div><div><span>市场参考价合计</span><b id="batch-sum">'+money(total)+'</b></div></footer>'+
-    (priced.length<cards.length?'<p class="batch-coverage">共 '+cards.length+' 张，已估 '+priced.length+' 张。合计仅包含有参考价的卡。</p>':'')+'</section></div>';
+    (priced.length<cards.length?'<p class="batch-coverage">共 '+cards.length+' 张，已估 '+priced.length+' 张。合计仅包含有参考价的卡。</p>':'');
 }
 function showIntakeNotice(message){
   intakeNotice=message;
@@ -327,14 +325,19 @@ function render(){
   document.documentElement.lang=language;
   document.title=language==="en"?"SlabPilot · Graded card desk":"SlabPilot · 鑑定卡工作台";
   renderScreen();
+  if(dialog==="detail"){
+    const card=byId(detailId);
+    if(card&&$("#detail-shop-price"))$("#detail-shop-price").textContent=money(card.price);
+    if(card&&$("#detail-label-price"))$("#detail-label-price").textContent=money(card.shown);
+  }
   for(const id of ["#side","#bar","#app"])localize($(id));
-  if(typeof SlabMarket!=="undefined")SlabMarket.syncStock();
+  if(typeof SlabMarket!=="undefined"&&(!ShopSync.configured()||page==="market"))SlabMarket.syncStock();
 }
 function renderScreen(){rail();if(page==="market"){if(typeof SlabMarket!=="undefined")$("#app").innerHTML=SlabMarket.view();return}if(page==="intake"){$("#app").innerHTML=intakePanel();return}$("#app").innerHTML=page==="home"?heading("门店总览","STORE OVERVIEW",button("模拟成交","simulate:pikachu","","pulse")+button("扫码入库","scan","","scan").replace('class="btn ','class="btn primary '))+(state.items.length?focus():'')+metrics()+inventory():page==="review"?reviews():page==="tag"?devices():heading("操作记录","ACTIVITY LOG",button("重置演示","reset"))+'<section class="panel">'+state.events.map(e=>'<div class="event"><time>'+clock(e.t)+'</time><p>'+esc(e.msg)+'</p></div>').join("")+'</section>';if(page==="review"&&role==="老板")bindSwipe()}
 function navigate(p){page=p;closeModal();render();window.scrollTo(0,0)}
 function closeModal(){if(dialog==="psaCamera"||dialog==="photoUpload"){stopCamera();scanEpoch++}dialog=null;detailId=null;$("#overlay").innerHTML="";document.body.style.overflow=""}
 function modal(title,body,kind,id){dialog=kind;detailId=id;$("#overlay").innerHTML='<div class="shade"><section class="modal" role="dialog" aria-modal="true" aria-label="'+title+'"><div class="cardtitle"><h2>'+title+'</h2><button class="close" aria-label="关闭" data-act="close">×</button></div>'+body+'<p class="err" id="error" role="alert"></p></section></div>';localize($("#overlay"));document.body.style.overflow="hidden";$(".modal .close").focus()}
-function details(c){modal(realCard(c)?dual("Card details","卡牌詳情"):"评级卡详情",'<div class="detailpic">'+thumbnail(c)+'<div><h3>'+esc(c.name)+' '+badge(c)+'</h3><p class="sub">'+(realCard(c)?"":"英版 · ")+esc(series(c))+' · '+esc(cardNumber(c))+' · '+esc(c.loc)+'</p><p class="sub">'+esc(identityText(c))+(c.cert?' · '+esc(c.cert):'')+'</p></div></div><div class="details">'+[["门店售价",money(c.price)],["最近成交",liveSalePrice(c)],["柜面显示",money(c.shown)]].map(a=>'<div><small class="sub">'+a[0]+'</small><b>'+a[1]+'</b></div>').join("")+'</div><div class="cardtitle"><b>定价规则</b><span class="pill">'+pct(c.markup)+'</span></div><p class="smallnote">同版同评级、同币种的成交创新高，按此规则自动上调。</p><div class="actions">'+(role==="老板"?button("设置溢价 / 折扣","rule:"+c.id)+button("直接改价","edit:"+c.id,"primary"):"") +button(dual('Sale history','查詢成交'),'market:'+c.id)+'</div><h3 style="margin-top:20px">'+(realCard(c)?dual("Recent sales","近期成交"):"近期模拟成交")+'</h3><ul class="sales">'+c.history.slice(-4).reverse().map(v=>'<li><span>'+new Date(v.t).toLocaleDateString(language)+' '+clock(v.t)+' · '+c.grade+'</span><b>'+money(v.amount)+'</b></li>').join("")+'</ul>'+(realCard(c)?dual("Pricing pending","待接入行情"):button("模拟新成交","simulate:"+c.id,"fullwidth","play")),"detail",c.id)}
+function details(c){if(mobileMarketCard(c))return stockDetails(c);modal(realCard(c)?dual("Card details","卡牌詳情"):"评级卡详情",'<div class="detailpic">'+thumbnail(c)+'<div><h3>'+esc(c.name)+' '+badge(c)+'</h3><p class="sub">'+(realCard(c)?"":"英版 · ")+esc(series(c))+' · '+esc(cardNumber(c))+' · '+esc(c.loc)+'</p><p class="sub">'+esc(identityText(c))+(c.cert?' · '+esc(c.cert):'')+'</p></div></div><div class="details">'+[["门店售价",money(c.price)],["最近成交",liveSalePrice(c)],["柜面显示",money(c.shown)]].map(a=>'<div><small class="sub">'+a[0]+'</small><b>'+a[1]+'</b></div>').join("")+'</div><div class="cardtitle"><b>定价规则</b><span class="pill">'+pct(c.markup)+'</span></div><p class="smallnote">同版同评级、同币种的成交创新高，按此规则自动上调。</p><div class="actions">'+(role==="老板"?button("设置溢价 / 折扣","rule:"+c.id)+button("直接改价","edit:"+c.id,"primary"):"") +button(dual('Sale history','查詢成交'),'market:'+c.id)+'</div><h3 style="margin-top:20px">'+(realCard(c)?dual("Recent sales","近期成交"):"近期模拟成交")+'</h3><ul class="sales">'+c.history.slice(-4).reverse().map(v=>'<li><span>'+new Date(v.t).toLocaleDateString(language)+' '+clock(v.t)+' · '+c.grade+'</span><b>'+money(v.amount)+'</b></li>').join("")+'</ul>'+(realCard(c)?dual("Pricing pending","待接入行情"):button("模拟新成交","simulate:"+c.id,"fullwidth","play")),"detail",c.id)}
 function priceModal(c,isRule){modal(isRule?"设置定价规则":"修改门店售价",'<b>'+esc(c.name)+' · '+c.grade+'</b><label for="amount">'+(isRule?"相对成交价的调整比例（%）":"新售价（元）")+'</label><input class="field" type="number" id="amount" step="0.01" value="'+(isRule?c.markup:c.pending?suggested(c):c.price)+'"><p class="smallnote">'+(isRule?'填 10 表示溢价 10%，填 −10 表示九折。保存后用于计算建议价和下一次创新高调价。':'确认后立即写入门店库存，并更新该卡的价签任务。')+'</p><div class="actions">'+button("取消","close")+button("确认保存",(isRule?"saverule:":"saveprice:")+c.id,"primary")+'</div>',isRule?"rule":"price",c.id)}
 function simulate(c){if(!c||realCard(c))return;const high=Math.max(...c.history.filter(h=>h.t>=Date.now()-30*86400000).map(h=>h.amount));const up=round(high*1.2);const down=round(latest(c)*(11/12));modal("模拟一笔成交",'<label for="simcard">选择库存卡</label><select class="field" id="simcard">'+state.items.filter(x=>!realCard(x)).map(x=>'<option value="'+x.id+'" '+(x.id===c.id?"selected":"")+'>'+esc(x.name)+' · '+x.grade+' · '+esc(x.loc)+'</option>').join("")+'</select><div class="details"><div><small class="sub">最近成交</small><b>'+money(latest(c))+'</b></div><div><small class="sub">30 日最高</small><b>'+money(high)+'</b></div><div><small class="sub">门店售价</small><b>'+money(c.price)+'</b></div></div><label>快速填入成交价</label><div class="simopts">'+button("创新高 "+money(up),"fill:"+up)+button("下跌 "+money(down),"fill:"+down)+'</div><label for="amount">成交金额（元）</label><input id="amount" class="field" type="number" min=".01" step=".01" value="'+up+'"><label for="simgrade">成交评级</label><select id="simgrade" class="field"><option>PSA 10</option><option>PSA 9</option><option>BGS 10</option></select><p class="smallnote">示例行情只影响本机的门店库存。</p>'+button("录入模拟成交","trade:"+c.id,"primary fullwidth"),"simulate",c.id)}
 function scan(){modal("扫码入库",button(dual("Scan a card","拍攝真卡入庫"),"stockCamera","primary fullwidth","scan")+(typeof startPhotoUpload==="function"?button(dual("Upload photo","上傳圖片"),"uploadPhoto:stock","fullwidth"):"")+button(dual("Service settings","辨識服務設定"),"scanSetup:stock")+'<p class="sub">用演示码载入评级盒卡档，也可直接输入证书编号。</p><label for="cert">证书编号</label><input class="field" id="cert" placeholder="例如 DEMO-10005"><div class="actions">'+button("扫新卡演示码","sample")+button("扫已有库存","duplicate")+'</div><div id="scanned"></div><div class="actions">'+button("识别卡档","lookup","primary")+'</div>',"scan")}
@@ -371,7 +374,9 @@ function act(cmd){const [a,id]=cmd.split(":"),c=byId(id);if(["edit","rule","save
  case "reviews":return navigate("review");
  case "simulate":if(c&&!realCard(c))return simulate(c);return;
  case "detail":return details(c);
- case "edit":case "rule":return priceModal(c,a==="rule");
+ case "edit":return page==="review" && pendingReview(c)?reviewPriceModal(c):priceModal(c,false);
+ case "applyReviewRate":if(!applyReviewRate(c))return;break;
+ case "rule":return priceModal(c,true);
  case "fill":$("#amount").value=id;return;
  case "trade":{const v=getAmount();if(v===null)return;toast(trade(c,v,$("#simgrade").value));break}
  case "accept":case "keep":if(!pendingReview(c))return;if(a==="accept")reprice(c,suggested(c),"老板同意建议价");else{acknowledgeReview(c);c.pending=false;activity(c.name+" · 老板保留原价 "+money(c.price))}toast(a==="accept"?"已采用建议价":"已保留原价");break;

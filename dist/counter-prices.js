@@ -69,7 +69,7 @@ const CounterPrices=(()=>{
     if(page==='review'||(page==='home'&&!document.activeElement?.matches('input,select,textarea')&&!document.querySelector('.stock-wrap.revealed')))render();
     if(dialog==='detail'){
       const card=byId(detailId),list=document.querySelector('#stock-ebay-sales');
-      if(card&&list)list.innerHTML=stockSaleRows(card);
+      if(card&&list){list.innerHTML=stockSaleRows(card);for(const [id,value] of [['detail-shop-price',card.price],['detail-label-price',card.shown]]){const el=document.getElementById(id);if(el)el.textContent=money(value)}}
     }
   }
   async function refresh(){

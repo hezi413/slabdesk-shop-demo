@@ -4,6 +4,8 @@
 
 [下載個人店舖版 Android APK](https://github.com/hezi413/slabdesk-shop-demo/releases/download/personal-v0.4.14/SlabPilot-Personal-0.4.14.apk)。隊友可用有此倉庫權限的 GitHub 帳戶下載。已安裝 Personal 的手機可直接覆蓋更新。
 
+桌面瀏覽器可使用[個人店舖 Web 版](https://slabpilot-store.slabpilot-hk-hezi413.workers.dev)。Web 與 Android 共用在櫃庫存、eBay 成交及審價結果。收卡清單及選價儲存在各自裝置。
+
 1. 在「店舖連線」填入 `https://slabpilot-store.slabpilot-hk-hezi413.workers.dev` 及店主私下提供的個人店舖連線碼。
 2. 在「店舖收卡」掃卡或從相簿選圖，確認卡牌資料。系統查詢同款 eBay 成交，以最近一筆的港幣價格作預設參考。
 3. 點開卡牌可查看最多四筆近期成交，選其中一筆即更新該卡的參考價和清單合計。選擇會保存在這部手機。收卡清單獨立於在櫃庫存。
