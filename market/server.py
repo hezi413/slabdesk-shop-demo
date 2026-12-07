@@ -583,7 +583,7 @@ class Market:
                 with self.lock,self.db() as db:
                     local=db.execute('SELECT * FROM guard WHERE id=1').fetchone()
                     db.execute('UPDATE guard SET last_request=? WHERE id=1',(max(local['last_request'],guard.get('last_request',0)),))
-                    if guard.get('paused'):db.execute('UPDATE guard SET paused=1,reason=? WHERE id=1',('云端暂停：'+str(guard.get('reason',''))[:300],))
+                    if guard.get('paused') and not local['paused']:db.execute('UPDATE guard SET paused=1,reason=? WHERE id=1',('云端暂停：'+str(guard.get('reason',''))[:300],))
                 ack=[]
                 for ident in remote.get('requests',[]):
                     try:self.collect(ident,True);ack.append(ident)

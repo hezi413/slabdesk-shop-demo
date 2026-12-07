@@ -56,7 +56,7 @@ function applyReviewRate(c){
   return true;
 }
 function mobileRail(){
-  const tabs=[["home","home","Overview","總覽"],["market","cards","Market","行情"],["intake","scan","Intake","收卡"],["tag","tag","Labels","價錢牌"]];
+  const tabs=[["home","home","Overview","總覽"],["review","cards","Review","審價"],["intake","scan","Intake","收卡"],["tag","tag","Labels","價錢牌"]];
   $("#side").innerHTML='<nav>'+tabs.map(([id,icon,en,hk])=>'<button class="'+(page===id?'selected':'')+'" data-nav="'+id+'">'+ico(icon)+dual(en,hk)+'</button>').join('')+'</nav>';
   $("#bar").innerHTML='<strong class="wordmark">SlabPilot</strong>'+languageControl()+'<button id="menu" class="more" aria-label="'+dual('Menu','選單')+'">⋯</button>';
 }
@@ -84,7 +84,7 @@ function renderScreen(){
   if(location.hash==="#counter")document.body.classList.add("counter-only");
 }
 document.addEventListener("click",e=>{
- if(e.target.closest("#menu"))modal(dual("Shop menu","店舖選單"),'<div class="menulist">'+button("扫码入库","scan")+'<button class="btn" data-nav="log">操作记录</button><label>'+dual("Role","身份")+' <select id="role"><option value="老板" '+(role==="老板"?'selected':'')+'>老板</option><option value="店员" '+(role==="店员"?'selected':'')+'>店员</option></select></label></div>',"menu");
+ if(e.target.closest("#menu"))modal(dual("Shop menu","店舖選單"),'<div class="menulist">'+button("扫码入库","scan")+'<button class="btn" data-nav="log">操作记录</button><button class="btn" data-nav="market">'+dual('Market prices','成交行情')+'</button><button class="btn" data-cloud="settings">'+dual('Shop connection','店舖連線')+'</button><label>'+dual("Role","身份")+' <select id="role"><option value="老板" '+(role==="老板"?'selected':'')+'>老板</option><option value="店员" '+(role==="店员"?'selected':'')+'>店员</option></select></label></div>',"menu");
 });
 document.addEventListener("change",e=>{if(e.target.id==="stocksort"){sort=e.target.value;render()}});
 function mobileBack(){if(dialog)closeModal();else if(location.hash==="#counter")return false;else if(page!=="home")navigate("home");else return false;return true}

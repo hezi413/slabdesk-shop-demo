@@ -38,7 +38,11 @@ export function inferGroup(title){
 }
 function saleLanguages(row,spec){
  const legacyYear=row.source==='fanatics-history'&&row.category==null&&spec.catalog_id?.startsWith('base1-');
- return languages.detect([row.title,legacyYear?'':row.language,row.category].filter(Boolean).join(' '));
+ const stated=languages.detect([row.title,legacyYear?'':row.language,row.category,row.set_name].filter(Boolean).join(' '));
+ // The original Base Set first-edition shadowless printing is English.
+ if(row.source==='fanatics-history'&&spec.catalog_id?.startsWith('base1-')&&/\b1999\b/i.test(row.title)&&/\bbase set\b/i.test(row.title)&&/\b(?:1st|first)[ -]+edition\b/i.test(row.title)&&/\bshadowless\b/i.test(row.title)&&!/(?:not|non|no)[ -]+shadowless/i.test(row.title))stated.push('English');
+ if(/\bSVP[ -]+EN\b/i.test(row.set_name||''))stated.push('English');
+ return [...new Set(stated)];
 }
 export function languageMismatch(row,spec){
  const target=languages.one(spec.edition);
@@ -60,6 +64,8 @@ export function match(row,spec){
   if([...t.matchAll(/\b(\d+)\s*\/\s*(\d+)\b/g)].some(m=>Number(m[1])!==num||Number(m[2])!==102)||[...t.matchAll(/#\s*(\d+)\b/g)].some(m=>Number(m[1])!==num))return '卡号与目标系列不符';
   if(/\bdark\b|team rocket|topps|classic|celebrat|anniversary|\b(?:199[0-8]|20\d\d)\b|1999[- /]+2000|\b(?:no|not|without)\s+(?:charizard|blastoise|mewtwo|venusaur)\b/.test(t))return '发行版本不匹配';
   if(catalog.filter(c=>new RegExp('\\b'+c[2].toLowerCase()+'\\b').test(t)).length>1)return '标题包含多个卡名';
+ }else if(spec.en==='Pikachu'&&/^0*85$/.test(n)&&/grey felt hat/i.test(spec.edition)){
+  if(!/\bpikachu\b/.test(t)||!/(?:grey|gray) felt hat/.test(t)||!/#\s*0*85\b/.test(t)||!/(?:\bsv\s+promo|scarlet\s*&\s*violet\s+promo|black star promo)/.test(t))return '卡名、卡號或版本不匹配';
  }else{
   const words=spec.en.toLowerCase().split(/\s+/).filter(w=>w.length>2);
   if(!words.every(w=>t.includes(w)))return '卡名不匹配';
@@ -106,7 +112,7 @@ export function normalize(item,spec,now=Date.now()){
  const row={item_id:'fanatics:'+item.id,title,amount,currency:'USD',shipping:null,sold_at,group,label,source:'fanatics-history',venue:'Fanatics Collect',evidence_url:proof,
   url:route&&/^[0-9a-f-]{36}$/.test(item.listingUuid||'')?'https://www.fanaticscollect.com/'+route+'/'+item.listingUuid:proof,
   price_basis:['WEEKLY','PREMIER'].includes(kind)?'fanatics_premium':kind==='FIXED'?'fanatics_fixed':'fanatics_legacy',price_confirmed:paid,payment_status:paid?'Paid':String(item.paymentStatus||'unknown'),completed:item.isComplete===true,
-  language,category,grade_conflict:conflict,source_quantity:item.purchasedQuantity,
+  language,category,set_name:[item.brand,item.set,item.setName].filter(v=>typeof v==='string').join(' ').slice(0,500),grade_conflict:conflict,source_quantity:item.purchasedQuantity,
   sale_format:kind==='FIXED'?'fixed':'auction',best_offer:false,bids:0,evidence_version:3,certificate:String(item.serial||''),captured_at:new Date(now).toISOString(),checked_on:new Date(now).toISOString().slice(0,10),provenance_note:'云端自动查询官方公开历史接口；'+(paid?'来源标记已付款':'未确认已付款')};
  row.id=row.item_id+'@'+sold_at;[row.status,row.reason]=classify(row,spec);return row;
 }

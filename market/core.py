@@ -51,7 +51,14 @@ def infer_group(title):
 def sale_languages(row, card):
     legacy_year = row.get('source')=='fanatics-history' and 'category' not in row and card.get('catalog_id','').startswith('base1-')
     recorded = None if legacy_year else row.get('language')
-    return detected(' '.join(filter(None,[row['title'],recorded,row.get('category')])))
+    stated=detected(' '.join(filter(None,[row['title'],recorded,row.get('category'),row.get('set_name')])))
+    title=row['title'].lower()
+    if (row.get('source')=='fanatics-history' and (card.get('catalog_id') or '').startswith('base1-')
+        and all(re.search(p,title) for p in (r'\b1999\b',r'\bbase set\b',r'\b(?:1st|first)[ -]+edition\b',r'\bshadowless\b'))
+        and not re.search(r'(?:not|non|no)[ -]+shadowless',title)):
+        stated.add('English')
+    if re.search(r'\bSVP[ -]+EN\b',row.get('set_name') or '',re.I):stated.add('English')
+    return stated
 
 def language_compatible(row,card):
     target=language(card['edition'])

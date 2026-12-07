@@ -7,9 +7,9 @@ function stockRows(){
     const actionTitle=dual("Card actions","卡牌操作");
     return `<article class="stock-wrap" data-stock="${c.id}">
       <div class="stock-tools" inert><button class="stock-edit" data-act="detail:${c.id}" aria-label="${dual("Edit card details","編輯卡牌詳情")}"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20l4-1 12-12-3-3L5 16zM14 7l3 3"/></svg></button>${button(dual("Sold","成交"),"sold:"+c.id)}</div>
-      <div class="stock-face"><button class="stock-details" data-act="market:${c.id}">
+      <div class="stock-face"><button class="stock-details" data-act="detail:${c.id}">
         <span class="stock-id">${thumbnail(c)}<span><b>${esc(translate(c.name))}</b><small>${esc(series(c))} · ${esc(cardNumber(c))}</small><small>${esc(identityText(c))} · ${esc(c.loc)}</small></span></span>
-        <span class="stock-prices"><span><small>最近成交</small><strong>${mobileMarketPrice(c)}</strong></span><span><small>${dual("Change","升跌幅")}</small><strong class="${change<0?'stock-loss':change>0?'stock-gain':''}">${!Number.isFinite(change)?"—":move+" "+pct(change)}</strong></span><span><small>门店售价</small><strong>${money(c.price)}</strong></span></span>
+        <span class="stock-prices"><span><small>最近成交</small><strong>${liveSalePrice(c)}</strong></span><span><small>${dual("Change","升跌幅")}</small><strong class="${change<0?'stock-loss':change>0?'stock-gain':''}">${!Number.isFinite(change)?"—":move+" "+pct(change)}</strong></span><span><small>门店售价</small><strong>${money(c.price)}</strong></span></span>
       </button><button class="stock-more" data-reveal="${c.id}" aria-expanded="false" aria-label="${actionTitle}">⋯</button><span class="stock-status">${typeof SlabMarket!=="undefined"&&SlabMarket.needsReview(c)?'<span class="pill warn">待核价</span>':status(c)}</span></div>
     </article>`;
   }).join("")||'<p class="empty">暂无匹配的评级卡</p>';
@@ -56,17 +56,10 @@ function finishSale(c){
   save();closeModal();render();toast(dual("Sale recorded","已記錄售出"));
 }
 function homeScreen(){
-  return (typeof SlabMarket!=="undefined"?SlabMarket.dashboard():typeof ShopSync!=="undefined"?ShopSync.banner():'连接共享库存…')+'<div class="sectiontitle"><h2>'+dual('On display','在櫃卡牌')+'</h2>'+button('扫码入库','scan')+'</div><input type="search" class="field" id="stock-search" value="'+esc(query)+'" placeholder="搜索卡名或证书号"><div id="stock-list">'+stockRows()+'</div>';
-}
-function mobileMarketPrice(card){
- const s=typeof SlabMarket!=="undefined"?SlabMarket.reference(card):null;
- return s?.current!=null?(s.currency==='HKD'?'HK$':'US$')+Number(s.current).toLocaleString(language)+'<small>'+esc(s.current_date)+' · '+esc(s.latest?.venue||s.latest?.source||'')+'</small>':dual('Awaiting verified sale','等待真实成交');
-}
-function legacyHomeScreen(){
   const c=byId(featured)||state.items[0];
   const total=state.items.reduce((n,c)=>n+c.price,0);
   const next=queue()[0];
-  const featuredPanel=c?`<article class="spot"><div><button class="cardname" data-act="detail:${c.id}">${esc(translate(c.name))}</button><small>${esc(cardNumber(c))} · ${esc(identityText(c))}</small><label>最近成交</label><b>${money(latest(c))}</b><label>门店售价</label><b>${money(c.price)}</b>${realCard(c)?"":button("模拟成交","simulate:"+c.id,"primary")}</div>${slab(c)}</article>
+  const featuredPanel=c?`<article class="spot"><div><button class="cardname" data-act="detail:${c.id}">${esc(translate(c.name))}</button><small>${esc(cardNumber(c))} · ${esc(identityText(c))}</small><label>最近成交</label><b>${liveSalePrice(c)}</b><label>门店售价</label><b>${money(c.price)}</b>${realCard(c)?"":button("模拟成交","simulate:"+c.id,"primary")}</div>${slab(c)}</article>
   <div class="stock-picker">${state.items.map(x=>`<button data-feature="${x.id}" aria-pressed="${x.id===c.id}">${esc(translate(x.name))}</button>`).join("")}</div>`:"";
   return `<div class="sectiontitle"><h1>${dual("Shop overview","店舖總覽")}</h1>${button("扫码入库","scan")}</div>
   <section class="summary"><small>${dual("Inventory value","庫存總值")}</small><strong>${money(total)}</strong><div>${state.items.length}${dual(" cards"," 張卡")}<button data-nav="review">${queue().length}${dual(" to review"," 張待審價")}</button><button data-nav="tag">${state.items.filter(x=>x.status==="待换签").length}${dual(" labels due"," 張待換簽")}</button></div></section>

@@ -56,6 +56,18 @@ export class Shop {
     }
     this.set('identity_messages_v2',true);
    }
+   if(!this.get('history_print_evidence_v1',false)){
+    for(const w of this.all('SELECT id,spec FROM watches')){
+     const spec=parse(w.spec);
+     for(const row of this.rows(w.id)){
+      if(row.source!=='fanatics-history'||row.reason==='店主人工核对')continue;
+      const [status,reason]=classify(row,spec);
+      if(status===row.status&&reason===row.reason)continue;
+      this.sql.exec('UPDATE sales SET data=? WHERE watch=? AND item=? AND sold=?',JSON.stringify({...row,status,reason}),w.id,row.item_id,row.sold_at);
+     }
+    }
+    this.set('history_print_evidence_v1',true);
+   }
    let requeued=false;
    if(!this.get('identity_queue_v3',false)){
     for(const w of this.all("SELECT id,spec FROM watches WHERE status='identity'")){
@@ -165,12 +177,12 @@ export class Shop {
      let row;
      if(r.row.source==='fanatics-history'){
       const saved=r.row,kind=saved.auction_type||'WEEKLY';
-      row=normalize({id:saved.item_id.replace(/^fanatics:/,''),title:saved.title,purchasePrice:saved.amount,soldDate:saved.sold_at,auctionType:kind,gradingService:saved.group?.split('-')[0],grade:saved.group?.startsWith('raw-')?null:Number(saved.group?.split('-')[1]),category:saved.category??(parse(w.spec).catalog_id?.startsWith('base1-')?'':saved.language??''),isComplete:saved.completed,paymentStatus:saved.payment_status,purchasedQuantity:saved.source_quantity,serial:saved.certificate,listingUuid:saved.url?.match(/\/([0-9a-f-]{36})$/)?.[1]},parse(w.spec));
+      row=normalize({id:saved.item_id.replace(/^fanatics:/,''),title:saved.title,purchasePrice:saved.amount,soldDate:saved.sold_at,auctionType:kind,gradingService:saved.group?.split('-')[0],grade:saved.group?.startsWith('raw-')?null:Number(saved.group?.split('-')[1]),category:saved.category??(parse(w.spec).catalog_id?.startsWith('base1-')?'':saved.language??''),isComplete:saved.completed,paymentStatus:saved.payment_status,purchasedQuantity:saved.source_quantity,serial:saved.certificate,setName:saved.set_name,listingUuid:saved.url?.match(/\/([0-9a-f-]{36})$/)?.[1]},parse(w.spec));
       if(saved.foreign_language){row.foreign_language=true;[row.status,row.reason]=classify(row,parse(w.spec));}
       row.captured_at=saved.captured_at;row.provenance_note='从电脑已自动采集的官方历史记录同步；'+row.provenance_note;
      }else row=this.ebay(r.row,parse(w.spec));
      const old=this.all('SELECT data FROM sales WHERE watch=? AND item=? AND sold=?',r.watch,row.item_id,row.sold_at)[0];if(old&&parse(old.data).reason==='店主人工核对')continue;this.sql.exec('INSERT OR REPLACE INTO sales VALUES(?,?,?,?)',r.watch,row.item_id,row.sold_at,JSON.stringify(row));}catch{}}
-    if(body.guard?.paused)this.set('guard',{...this.guard(),paused:true,reason:'电脑采集暂停：'+String(body.guard.reason).slice(0,250)});
+    if(body.guard?.paused&&!this.guard().paused)this.set('guard',{...this.guard(),paused:true,reason:'电脑采集暂停：'+String(body.guard.reason).slice(0,250)});
     if(Number.isFinite(body.guard?.last_request))this.set('guard',{...this.guard(),last_request:Math.max(this.guard().last_request,body.guard.last_request*1000)});
     for(const id of body.ack||[])this.sql.exec('DELETE FROM requests WHERE watch=?',id);
     this.set('bridge_seen',Date.now());await this.schedule();return response(200,{ok:true});

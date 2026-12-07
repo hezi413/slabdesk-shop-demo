@@ -154,3 +154,12 @@ test('saving a valid identity clears the old status before the next scheduled qu
  assert.equal(res.status,200);const after=s.snapshot().watches[0];
  assert.equal(after.history.status,'pending');assert.equal(after.spec.identity_error,undefined);assert.notEqual(after.message,'legacy error');
 });
+
+test('catalogue print evidence admits matching paid Shadowless sales and rejects contradictory language',async()=>{
+ const spec=await identity({id:'mewtwo',kind:'psa',grade:'PSA 10'});
+ const row={...sold(),title:'1999 Pokemon Base Set Shadowless 1st Edition Holo Mewtwo #10 PSA 10 GEM MINT',grade:10,category:'Pokémon'};
+ assert.equal(normalize(row,spec).status,'included');
+ assert.equal(normalize({...row,title:row.title.replace('Shadowless ','')},spec).status,'review');
+ assert.equal(normalize({...row,category:'Japanese'},spec).status,'excluded');
+ assert.equal(normalize({...row,paymentStatus:'Unpaid'},spec).status,'review');
+});

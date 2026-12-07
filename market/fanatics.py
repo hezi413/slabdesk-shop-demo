@@ -83,7 +83,7 @@ def normalize_sale(item,spec,now=None):
              source='fanatics-history',venue='Fanatics Collect',url=url,evidence_url=evidence_url,
              price_basis='fanatics_premium' if kind in ('WEEKLY','PREMIER') else 'fanatics_fixed' if kind=='FIXED' else 'fanatics_legacy',
              price_confirmed=paid,payment_status='Paid' if paid else str(item.get('paymentStatus') or 'unknown'),
-             completed=item.get('isComplete') is True,language=language,category=category,catalog_id=spec.get('catalog_id'),
+             completed=item.get('isComplete') is True,language=language,category=category,set_name=' '.join(v for v in (item.get('brand'),item.get('set'),item.get('setName')) if isinstance(v,str))[:500],catalog_id=spec.get('catalog_id'),
              sale_format='fixed' if kind=='FIXED' else 'auction',auction_type=kind,bids=0,best_offer=False,evidence_version=3,
              certificate=str(item.get('serial') or '')[:80],captured_at=now.isoformat(),checked_on=now.date().isoformat(),
              provenance_note='官方公开历史接口自动查询；'+('来源标记已付款' if paid else '未确认已付款，不参与价格计算'),
