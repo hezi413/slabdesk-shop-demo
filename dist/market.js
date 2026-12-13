@@ -49,8 +49,10 @@ const SlabMarket = (() => {
     try{const next=await api("");
       const oldRateCount=fxRates.size;
       await Promise.all(next.watches.flatMap(w=>[loadRate(latestSale(w.summary)),loadRate(w.summary.previous!=null?{currency:w.summary.currency,sold_at:w.summary.previous_date}:null)]));
-      if(!languageTools&&next.watches.some(w=>w.spec?.identity_error||legacyFields.test(w.message)||legacyFields.test(w.history?.message)))languageTools=await loadCardLanguages();const changed=JSON.stringify({...next,server_time:0})!==JSON.stringify(snapshot?{...snapshot,server_time:0}:null);snapshot=next;errorMessage="";if((changed||fxRates.size!==oldRateCount)&&['market','home','stock'].includes(page))render();return next}
-    catch(e){errorMessage=e.message;if(page==="market"||(page==="home"&&typeof CounterPrices==="undefined"))render();if(reportFailure===true)throw e}
+      if(!languageTools&&next.watches.some(w=>w.spec?.identity_error||legacyFields.test(w.message)||legacyFields.test(w.history?.message)))languageTools=await loadCardLanguages();const changed=!!errorMessage||JSON.stringify({...next,server_time:0})!==JSON.stringify(snapshot?{...snapshot,server_time:0}:null);snapshot=next;errorMessage="";if((changed||fxRates.size!==oldRateCount)&&['market','home','stock'].includes(page))render();
+      if((changed||fxRates.size!==oldRateCount)&&page==="prediction")SlabPrediction.refreshStock();
+      return next}
+    catch(e){errorMessage=e.message;if(page==="market"||(page==="home"&&typeof CounterPrices==="undefined"))render();if(page==="prediction")SlabPrediction.refreshStock();if(reportFailure===true)throw e}
   }
   function watchFor(c){return snapshot?.watches.find(w=>w.spec.stock_ids.includes(c.id))}
   function cell(c){
@@ -113,6 +115,7 @@ const SlabMarket = (() => {
     return '<div class="meta">'+rows.map(r=>'<a target="_blank" rel="noopener noreferrer" href="'+h(r.url)+'">'+h(r.venue)+' · '+(r.source==='fanatics-history'?text('自動歷史查詢／原頁','Automatic history / source'):text('歷史補錄／原頁','Historical backfill / source'))+'</a> · '+text(r.payment_status==='Paid'?'來源標記已付款':'付款狀態未核實',r.payment_status==='Paid'?'Source marks Paid':'Payment unverified')).join(' · ')+'<br>'+h(s.basis_label)+'</div>';
   }
   function historyStatus(w,alreadyShown){
+    if(!snapshot)return "";
     const t=w?.history;
     if(!snapshot.settings.history_enabled)return '<p class="meta">'+text('自動歷史查詢已關閉','Automatic history disabled')+'</p>';
     const message=identityNotice(w?.spec,t?.message)||text('等待建立任務','Queue pending'),lines=[];
@@ -335,9 +338,24 @@ const SlabMarket = (() => {
   }
   document.addEventListener('click',e=>{const b=e.target.closest('[data-market],[data-watch],[data-market-stock]');if(!b)return;if(b.dataset.marketStock){SlabMarket.open(b.dataset.marketStock);return}if(b.dataset.identityWatch)selected=b.dataset.identityWatch;if(b.dataset.watch){selected=b.dataset.watch;render()}else run(b.dataset.market)});
   document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset.marketStock){SlabMarket.open(e.target.dataset.marketStock);return}if(e.key==='Enter'&&e.target.dataset.watch){selected=e.target.dataset.watch;render()}});
-  setInterval(async()=>{if(polling||document.hidden||(typeof CounterPrices!=="undefined"&&ShopSync.configured()&&page!=="market"))return;polling=true;try{syncStock();await checkDay();await refresh()}finally{polling=false}},5000);
+  setInterval(async()=>{
+    if(polling||document.hidden||(typeof CounterPrices!=="undefined"&&ShopSync.configured()&&page!=="market"&&!(page==="prediction"&&SlabPrediction.showingStock())))return;
+    polling=true;
+    try{syncStock();await checkDay();await refresh()}
+    catch(e){
+      const changed=errorMessage!==e.message;
+      errorMessage=e.message;
+      if(changed&&page==="market")render();
+      if(changed&&page==="prediction")SlabPrediction.refreshStock();
+    }finally{polling=false}
+  },5000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkDay().then(refresh).catch(()=>{})}});
-  return {view,cell,dashboard,priceCell,moveCell,needsReview,latestPrice(c){return hkdPrice(latestSale(watchFor(c)?.summary))},reference(c){return watchFor(c)?.summary||null},change(c){return watchFor(c)?.summary.change??-Infinity},syncStock,open(id){selected=snapshot?.watches.find(w=>w.id===id||w.spec.stock_ids.includes(id))?.id||id||selected;navigate('market');refresh()}};
+  function investmentReference(c){
+    const w=watchFor(c);
+    if(!w||errorMessage||w.spec.identity_error)return null;
+    return {summary:w.summary,hkd:hkdAmount({amount:w.summary.current,currency:w.summary.currency,sold_at:w.summary.current_date}),fresh:w.fresh};
+  }
+  return {view,cell,dashboard,priceCell,moveCell,needsReview,investmentReference,latestPrice(c){return hkdPrice(latestSale(watchFor(c)?.summary))},reference(c){return watchFor(c)?.summary||null},change(c){return watchFor(c)?.summary.change??-Infinity},syncStock,open(id){selected=snapshot?.watches.find(w=>w.id===id||w.spec.stock_ids.includes(id))?.id||id||selected;navigate('market');refresh()}};
 })();
 
 SlabMarket.syncStock();

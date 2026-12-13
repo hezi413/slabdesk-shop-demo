@@ -5,6 +5,8 @@ globalThis.SlabLocale = (() => {
   const messages = `
 柜台 SlabPilot · 评级卡工作台|SlabPilot · Graded Card Counter|SlabPilot · 鑑定卡管理
 门店总览|Overview|店舖總覽
+预测与建议|Predictions|預測與建議
+行情|Market|行情
 店家收卡|Card intake|店舖收卡
 滑动审价|Price review|滑動審價
 柜台价签|Counter labels|櫃位價錢牌

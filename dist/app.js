@@ -3,6 +3,7 @@ const $ = s => document.querySelector(s);
 const key = "slabdesk-store-demo-v1";
 const glyphs = {home:"M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",tag:"M3 4h8l10 10-7 7L3 10z M7 7h.1",log:"M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5",cards:"M5 4h12v15H5z M9 1h11v15",pulse:"M2 12h5l3-8 4 16 3-8h5",scan:"M3 8V3h5 M16 3h5v5 M21 16v5h-5 M8 21H3v-5 M5 12h14",wallet:"M3 6h17v13H3z M14 10h7v5h-7z",clock:"M12 3a9 9 0 1 0 .01 0 M12 7v5l3 2",search:"M10 3a7 7 0 1 0 .01 0 M16 16l5 5",monitor:"M3 4h18v13H3z M12 17v4 M7 21h10",play:"M7 4l12 8-12 8z",store:"M3 9l2-6h14l2 6 M4 10v11h16V10 M9 21v-7h6v7",check:"M4 12l5 5L20 6",swap:"M4 8h15l-4-4 M20 16H5l4 4"};
 glyphs.market=glyphs.pulse;
+glyphs.prediction="M3 3v17h18 M6 15l5-6 4 3 6-8 M16 4h5v5";
 function ico(k){return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="'+glyphs[k]+'"/></svg>'}
 function esc(s){return String(s).replace(/[&<>"']/g,t=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[t]))}
 const localeKey = "slabdesk-language";
@@ -38,7 +39,7 @@ function languageControl() {
 }
 const round=n=>Math.round((n+Number.EPSILON)*100)/100;
 const clock=t=>new Date(t).toLocaleTimeString(language,{hour:"2-digit",minute:"2-digit",hour12:false});
-const names={home:"门店总览",intake:"店家收卡",market:"行情",review:"滑动审价",tag:"柜台价签",log:"操作记录"};
+const names={home:"门店总览",intake:"店家收卡",market:"行情",prediction:"预测与建议",review:"滑动审价",tag:"柜台价签",log:"操作记录"};
 const vanGoghReference = 18000;
 const vanGoghShopPrice = round(vanGoghReference * 1.1);
 const catalog=[
@@ -90,7 +91,7 @@ function read(){try{const x=JSON.parse(localStorage.getItem(key));if(x?.v===1&&A
     x.priceRevision=Math.max(2,x.priceRevision||0);
     return x
   }}catch{}return fresh()}
-let state=read(),role="老板",page=location.hash==="#market"?"market":location.hash==="#labels"?"tag":location.hash==="#intake"?"intake":"home",sort="all",query="",dialog=null,detailId=null,toastTimer;
+let state=read(),role="老板",page=location.hash==="#prediction"?"prediction":location.hash==="#market"?"market":location.hash==="#labels"?"tag":location.hash==="#intake"?"intake":"home",sort="all",query="",dialog=null,detailId=null,toastTimer;
 const byId=id=>state.items.find(x=>x.id===id);
 function liveSalePrice(c){
  if(mobileMarketCard(c))return marketFigure(c,"latest");
@@ -324,7 +325,11 @@ window.addEventListener("storage",event=>{
 function render(){
   document.documentElement.lang=language;
   document.title=language==="en"?"SlabPilot · Graded card desk":"SlabPilot · 鑑定卡工作台";
-  renderScreen();
+  document.body.classList.toggle("predicting",page==="prediction");
+  if(page==="prediction"){
+    rail();
+    SlabPrediction.show();
+  }else renderScreen();
   if(dialog==="detail"){
     const card=byId(detailId);
     if(card&&$("#detail-shop-price"))$("#detail-shop-price").textContent=money(card.price);
@@ -334,7 +339,13 @@ function render(){
   if(typeof SlabMarket!=="undefined"&&(!ShopSync.configured()||page==="market"))SlabMarket.syncStock();
 }
 function renderScreen(){rail();if(page==="market"){if(typeof SlabMarket!=="undefined")$("#app").innerHTML=SlabMarket.view();return}if(page==="intake"){$("#app").innerHTML=intakePanel();return}$("#app").innerHTML=page==="home"?heading("门店总览","STORE OVERVIEW",button("模拟成交","simulate:pikachu","","pulse")+button("扫码入库","scan","","scan").replace('class="btn ','class="btn primary '))+(state.items.length?focus():'')+metrics()+inventory():page==="review"?reviews():page==="tag"?devices():heading("操作记录","ACTIVITY LOG",button("重置演示","reset"))+'<section class="panel">'+state.events.map(e=>'<div class="event"><time>'+clock(e.t)+'</time><p>'+esc(e.msg)+'</p></div>').join("")+'</section>';if(page==="review"&&role==="老板")bindSwipe()}
-function navigate(p){page=p;closeModal();render();window.scrollTo(0,0)}
+function navigate(p){
+  if(p==="prediction"||page==="prediction"){
+    const hash={prediction:"#prediction",market:"#market",tag:"#labels",intake:"#intake"}[p]||"";
+    history.replaceState(null,"",location.pathname+location.search+hash);
+  }
+  page=p;closeModal();render();window.scrollTo(0,0)
+}
 function closeModal(){if(dialog==="psaCamera"||dialog==="photoUpload"){stopCamera();scanEpoch++}dialog=null;detailId=null;$("#overlay").innerHTML="";document.body.style.overflow=""}
 function modal(title,body,kind,id){dialog=kind;detailId=id;$("#overlay").innerHTML='<div class="shade"><section class="modal" role="dialog" aria-modal="true" aria-label="'+title+'"><div class="cardtitle"><h2>'+title+'</h2><button class="close" aria-label="关闭" data-act="close">×</button></div>'+body+'<p class="err" id="error" role="alert"></p></section></div>';localize($("#overlay"));document.body.style.overflow="hidden";$(".modal .close").focus()}
 function details(c){if(mobileMarketCard(c))return stockDetails(c);modal(realCard(c)?dual("Card details","卡牌詳情"):"评级卡详情",'<div class="detailpic">'+thumbnail(c)+'<div><h3>'+esc(c.name)+' '+badge(c)+'</h3><p class="sub">'+(realCard(c)?"":"英版 · ")+esc(series(c))+' · '+esc(cardNumber(c))+' · '+esc(c.loc)+'</p><p class="sub">'+esc(identityText(c))+(c.cert?' · '+esc(c.cert):'')+'</p></div></div><div class="details">'+[["门店售价",money(c.price)],["最近成交",liveSalePrice(c)],["柜面显示",money(c.shown)]].map(a=>'<div><small class="sub">'+a[0]+'</small><b>'+a[1]+'</b></div>').join("")+'</div><div class="cardtitle"><b>定价规则</b><span class="pill">'+pct(c.markup)+'</span></div><p class="smallnote">同版同评级、同币种的成交创新高，按此规则自动上调。</p><div class="actions">'+(role==="老板"?button("设置溢价 / 折扣","rule:"+c.id)+button("直接改价","edit:"+c.id,"primary"):"") +button(dual('Sale history','查詢成交'),'market:'+c.id)+'</div><h3 style="margin-top:20px">'+(realCard(c)?dual("Recent sales","近期成交"):"近期模拟成交")+'</h3><ul class="sales">'+c.history.slice(-4).reverse().map(v=>'<li><span>'+new Date(v.t).toLocaleDateString(language)+' '+clock(v.t)+' · '+c.grade+'</span><b>'+money(v.amount)+'</b></li>').join("")+'</ul>'+(realCard(c)?dual("Pricing pending","待接入行情"):button("模拟新成交","simulate:"+c.id,"fullwidth","play")),"detail",c.id)}
